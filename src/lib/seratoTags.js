@@ -94,7 +94,13 @@ function parseGrid(data) {
   const first = view.getFloat32(6);
   const beat = 60 / bpm;
   const anchor = count === 1 ? position : position - Math.round((position - first) / beat) * beat;
-  return { first: anchor, bpm, tempoChanges: count > 1 };
+  const grid = { first: anchor, bpm, tempoChanges: count > 1 };
+  if (count > 1) {
+    // The opening section's own tempo, for bringing this track in from its start.
+    const opening = (view.getUint32(10) * 60) / (view.getFloat32(14) - first);
+    if (opening > 30 && opening < 300) grid.opening = { first, bpm: opening, tempoChanges: true };
+  }
+  return grid;
 }
 
 function parseCues(data) {
@@ -127,7 +133,7 @@ function parseCues(data) {
 
 /**
  * @param buffer  the audio file (ArrayBuffer or Uint8Array)
- * @returns {{ grid: { first, bpm, tempoChanges } | null, cues: { index, seconds, name }[] }}
+ * @returns {{ grid: { first, bpm, tempoChanges, opening? } | null, cues: { index, seconds, name }[] }}
  */
 export function readSeratoTags(buffer) {
   const bytes = tagRegion(buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer));

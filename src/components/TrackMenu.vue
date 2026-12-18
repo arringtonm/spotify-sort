@@ -180,7 +180,9 @@ const hasFile = (t) => Boolean(t?.serato?.path && !t.serato.missing);
  */
 const blendFrom = computed(() => {
   if (!canReadLocalLibraries || !hasFile(props.track)) return null;
-  const from = filters.seedTrack ?? player.track;
+  // A blend that has reached its second track mixes on from that one.
+  const carried = blend.status === 'playing' && blend.phase === 'after' ? blend.b : null;
+  const from = carried ?? filters.seedTrack ?? player.track;
   return hasFile(from) && from.id !== props.track.id ? from : null;
 });
 const url = computed(() => spotifyUrl(props.track));

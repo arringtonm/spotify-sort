@@ -2,14 +2,20 @@
  * Planning a blend from track A into track B: where A is left, where B comes
  * in, and how much B's tempo changes so the beats line up.
  *
- * Everything here is arithmetic on a beatgrid ({ first, bpm }: the time of a
- * bar's first beat, and the tempo) and cue points. Dance music changes in 8-bar
- * blocks, so with no cue to go by, mix points fall on 8-bar boundaries counted
- * from the grid's first beat.
+ * Positions come from a beatgrid ({ first, bpm }: the time of a bar's first
+ * beat, and the tempo) and cue points. Dance music changes in 8-bar blocks, so
+ * candidates are the 8-bar boundaries counted from the grid's first beat, plus
+ * the cues. Which candidate is suggested comes from listening: the energy of
+ * every bar, and how it changes across each boundary (a blend should start
+ * where A thins out, and B should come in where it begins something).
  */
 
 export const BAR_CHOICES = [8, 16, 32];
 const PHRASE_BARS = 8;
+/** Bars compared on each side of a boundary. */
+const WINDOW_BARS = 4;
+/** How many mix points to offer on each side. */
+const OFFERED = 6;
 
 export const barSeconds = (bpm) => 240 / bpm;
 
@@ -32,83 +38,226 @@ export function snapToBeat(seconds, grid) {
   return grid.first + Math.round((seconds - grid.first) / beat) * beat;
 }
 
-const label = (seconds) => {
+/** The first whole bar of the grid at or after the start of the audio. */
+const firstBar = (grid) => {
+  const bar = barSeconds(grid.bpm);
+  return grid.first - Math.floor(grid.first / bar) * bar;
+};
+
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const clock = (seconds) => {
   const s = Math.max(0, Math.round(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
-const cueLabel = (cue) => `Cue ${cue.index + 1}${cue.name ? ` “${cue.name}”` : ''} · ${label(cue.seconds)}`;
+const cueLabel = (cue) => `Cue ${cue.index + 1}${cue.name ? ` “${cue.name}”` : ''}`;
 
 /**
- * Places B can come in: its early cues (snapped to the beat) and its first bar.
- * The first is the default: the earliest cue, since that is usually where a DJ
- * marked the track as starting properly.
+ * How loud each bar is, overall and in the bass (below about 150 Hz).
+ *
+ * @param channels    the decoded audio, one Float32Array per channel
+ * @returns {{ origin, bar, total: Float32Array, bass: Float32Array, start, end, loudness }}
+ *   `origin` is the time of bar 0; `start` and `end` bound the audible part
+ *   (intros and outros often fade from or to nothing); `loudness` is the level
+ *   of the track's full-on bars, for matching one track to another.
  */
-export function entryPoints(grid, cues, duration) {
-  const points = cues
-    .filter((c) => c.seconds < duration * 0.5)
-    .map((c) => ({ seconds: Math.max(0, snapToBeat(c.seconds, grid)), label: cueLabel(c), kind: 'cue' }));
+export function barEnergies(channels, sampleRate, grid) {
   const bar = barSeconds(grid.bpm);
-  // The first whole bar at or after the start of the audio.
-  const firstBar = grid.first - Math.floor(grid.first / bar) * bar;
-  if (!points.some((p) => Math.abs(p.seconds - firstBar) < 0.05)) {
-    points.push({ seconds: firstBar, label: `First bar · ${label(firstBar)}`, kind: 'start' });
+  const origin = firstBar(grid);
+  const samples = channels[0].length;
+  const count = Math.max(0, Math.floor((samples / sampleRate - origin) / bar));
+  const total = new Float32Array(count);
+  const bass = new Float32Array(count);
+  const left = channels[0];
+  const right = channels[1] ?? left;
+  const alpha = 1 - Math.exp((-2 * Math.PI * 150) / sampleRate);
+  let low = 0;
+  for (let k = 0; k < count; k += 1) {
+    const from = Math.round((origin + k * bar) * sampleRate);
+    const to = Math.round((origin + (k + 1) * bar) * sampleRate);
+    let sum = 0;
+    let sumLow = 0;
+    for (let i = from; i < to; i += 1) {
+      const x = (left[i] + right[i]) * 0.5;
+      low += alpha * (x - low);
+      sum += x * x;
+      sumLow += low * low;
+    }
+    total[k] = Math.sqrt(sum / (to - from));
+    bass[k] = Math.sqrt(sumLow / (to - from));
   }
-  return points.sort((a, b) => a.seconds - b.seconds);
-}
-
-/**
- * Places the blend can start in A, given how long it lasts: late cues that leave
- * room for it, and the 8-bar boundaries near the end. The default (first) is the
- * latest cue that fits, else the last boundary that fits.
- */
-export function exitPoints(grid, cues, duration, overlapSeconds) {
-  const latest = duration - overlapSeconds - 1;
-  const fits = (seconds) => seconds >= 0 && seconds <= latest;
-  const fromCues = cues
-    .filter((c) => c.seconds > duration * 0.4)
-    .map((c) => ({ seconds: snapToBeat(c.seconds, grid), label: cueLabel(c), kind: 'cue' }))
-    .filter((p) => fits(p.seconds))
-    .reverse();
-  const phrase = barSeconds(grid.bpm) * PHRASE_BARS;
-  const lastIndex = Math.floor((latest - grid.first) / phrase);
-  const boundaries = [];
-  for (let k = lastIndex; k > lastIndex - 4; k -= 1) {
-    const seconds = grid.first + k * phrase;
-    if (fits(seconds) && !fromCues.some((p) => Math.abs(p.seconds - seconds) < 0.05)) {
-      boundaries.push({ seconds, label: `8-bar boundary · ${label(seconds)}`, kind: 'phrase' });
+  const sorted = Float32Array.from(total).sort();
+  const loud = sorted[Math.floor(sorted.length * 0.8)] ?? 0;
+  // Audible: within about 26 dB of the track's loud bars.
+  const audible = (k) => total[k] > loud * 0.05;
+  let first = 0;
+  while (first < count && !audible(first)) first += 1;
+  let last = count - 1;
+  while (last > first && !audible(last)) last -= 1;
+  let squares = 0;
+  let full = 0;
+  for (let k = 0; k < count; k += 1) {
+    if (total[k] > loud * 0.5) {
+      squares += total[k] * total[k];
+      full += 1;
     }
   }
-  return [...fromCues, ...boundaries];
+  return {
+    origin,
+    bar,
+    total,
+    bass,
+    start: origin + first * bar,
+    end: count ? origin + (last + 1) * bar : samples / sampleRate,
+    loudness: full ? Math.sqrt(squares / full) : 0,
+  };
 }
 
 /**
- * @param a, b  { grid, cues, duration } for each track
+ * How much the music steps up (positive) or down (negative) at `seconds`, in
+ * decibels: the bars after against the bars before, bass weighted over the rest
+ * because the bass arriving or leaving is what a section change mostly is.
+ */
+export function energyChange(energy, seconds) {
+  const k = Math.round((seconds - energy.origin) / energy.bar);
+  const side = (values, from, to) => {
+    let sum = 0;
+    let n = 0;
+    for (let i = Math.max(0, from); i < Math.min(values.length, to); i += 1) {
+      sum += values[i];
+      n += 1;
+    }
+    return n ? sum / n : 0;
+  };
+  const step = (values, floor) =>
+    20 * Math.log10((side(values, k, k + WINDOW_BARS) + floor) / (side(values, k - WINDOW_BARS, k) + floor));
+  const floor = Math.max(energy.loudness * 0.02, 1e-5);
+  return 0.6 * step(energy.bass, floor * 0.5) + 0.4 * step(energy.total, floor);
+}
+
+/** 8-bar boundaries between two times, counted from the grid's first beat. */
+function phraseBoundaries(grid, from, to) {
+  const phrase = barSeconds(grid.bpm) * PHRASE_BARS;
+  const out = [];
+  for (let k = Math.ceil((from - grid.first) / phrase - 1e-6); grid.first + k * phrase <= to + 1e-6; k += 1) {
+    out.push(grid.first + k * phrase);
+  }
+  return out;
+}
+
+/** Candidates at boundaries and cues; a cue on a boundary is one candidate. */
+function candidates(boundaries, cues, grid, fits) {
+  const points = boundaries.filter(fits).map((seconds) => ({ seconds, kind: 'phrase', cue: null }));
+  for (const cue of cues) {
+    const seconds = Math.max(0, snapToBeat(cue.seconds, grid));
+    if (!fits(seconds)) continue;
+    const same = points.find((p) => Math.abs(p.seconds - seconds) < 0.05);
+    if (same) Object.assign(same, { kind: 'cue', cue: same.cue ?? cue });
+    else points.push({ seconds, kind: 'cue', cue });
+  }
+  return points;
+}
+
+/** Keep the best few, in time order, and say which is the suggestion. */
+function offer(points) {
+  const kept = [...points].sort((x, y) => y.score - x.score).slice(0, OFFERED);
+  const best = kept[0];
+  kept.sort((x, y) => x.seconds - y.seconds);
+  return {
+    points: kept.map(({ seconds, kind, label }) => ({
+      seconds,
+      kind,
+      name: label,
+      time: clock(seconds),
+      label: `${label} · ${clock(seconds)}`,
+    })),
+    best: Math.max(0, kept.indexOf(best)),
+  };
+}
+
+/**
+ * Places B can come in, from the first half of the track. Suggested: where B
+ * starts something, as early as possible. Nearly always that is where its sound
+ * begins; a cue counts in a point's favour.
+ *
+ * @returns {{ points: { seconds, kind, name, time, label }[], best: number }}
+ */
+export function entryPoints(grid, cues, duration, energy = null) {
+  const start = energy ? energy.start : firstBar(grid);
+  const half = duration * 0.5;
+  const fits = (seconds) => seconds >= start - 0.05 && seconds <= half;
+  const points = candidates(phraseBoundaries(grid, start, half), cues, grid, fits);
+  // Where the sound begins, if that is not on a boundary (a pickup, or a short intro).
+  if (!points.some((p) => Math.abs(p.seconds - start) < 0.05)) points.push({ seconds: start, kind: 'start', cue: null });
+  for (const p of points) {
+    // With no audio to go by, the start is taken to be where the track begins.
+    const rise = energy ? energyChange(energy, p.seconds) : Math.abs(p.seconds - start) < 0.05 ? 12 : 0;
+    p.score = clamp(rise / 12, -0.5, 1) + 0.8 * (1 - (p.seconds - start) / Math.max(1, half - start)) + (p.cue ? 0.3 : 0);
+    if (p.cue) p.label = cueLabel(p.cue);
+    else if (p.kind === 'start' || Math.abs(p.seconds - start) < 0.05) p.label = 'Start';
+    else p.label = rise >= 3 ? 'Energy lifts' : '8-bar boundary';
+  }
+  return offer(points);
+}
+
+/**
+ * Places the blend can start in A, given how long it lasts, from the second half
+ * of the track. The blend must finish before A's sound does. Suggested: finishing
+ * close to A's end so little of the track is lost, and starting where A thins out
+ * (an outro beginning) when that is near the end; a cue counts in a point's favour.
+ *
+ * @returns {{ points: { seconds, kind, label }[], best: number }}
+ */
+export function exitPoints(grid, cues, duration, overlapSeconds, energy = null) {
+  const end = energy ? energy.end : duration - 1;
+  const latest = end - overlapSeconds + (energy ? energy.bar * 0.5 : 0);
+  let earliest = duration * 0.5;
+  // A short track, or a long blend: anywhere it fits.
+  if (!phraseBoundaries(grid, earliest, latest).length) earliest = 0;
+  const fits = (seconds) => seconds >= earliest && seconds <= latest;
+  const points = candidates(phraseBoundaries(grid, earliest, latest), cues, grid, fits);
+  for (const p of points) {
+    const drop = energy ? -energyChange(energy, p.seconds) : 0;
+    // Losing the end of the track costs more than a tidy drop gains: a mid-track
+    // breakdown is a drop too, and leaving there throws away the rest of the song.
+    const unused = (end - (p.seconds + overlapSeconds)) / (duration * 0.3);
+    // A coming back up part-way through would land on top of B.
+    const returns =
+      energy &&
+      phraseBoundaries(grid, p.seconds + 1, p.seconds + overlapSeconds - 1).some((t) => energyChange(energy, t) > 4);
+    p.score = 0.6 * clamp(drop / 12, -0.5, 1) + (1 - clamp(unused, 0, 1)) + (p.cue ? 0.3 : 0) - (returns ? 0.5 : 0);
+    if (p.cue) p.label = cueLabel(p.cue);
+    else p.label = drop >= 3 ? 'Energy drops' : '8-bar boundary';
+  }
+  return offer(points);
+}
+
+/**
+ * Gains that bring two tracks to the same loudness by turning the louder one
+ * down (never up, which could clip).
+ */
+export function matchLoudness(loudnessA, loudnessB) {
+  if (!(loudnessA > 0) || !(loudnessB > 0)) return { a: 1, b: 1 };
+  return { a: clamp(loudnessB / loudnessA, 0.35, 1), b: clamp(loudnessA / loudnessB, 0.35, 1) };
+}
+
+/**
+ * @param a, b  { grid, cues, duration, energy? } for each track
  * @param bars  length of the blend, in bars of A
  * @returns the options and the tempo change, or { error } when it can't be planned
  */
 export function planBlend(a, b, bars = 16) {
   if (!a.grid || !b.grid) return { error: 'Both tracks need a beatgrid.' };
   const overlap = barSeconds(a.grid.bpm) * bars;
-  const exits = exitPoints(a.grid, a.cues, a.duration, overlap);
-  if (!exits.length) return { error: `The first track is too short for a ${bars}-bar blend.` };
-  const rate = tempoRate(a.grid.bpm, b.grid.bpm);
-  return { bars, overlap, rate, exits, entries: entryPoints(b.grid, b.cues, b.duration) };
-}
-
-/**
- * Levels at `progress` (0 to 1) through the blend, the way a DJ would ride it:
- * B fades up over the first half with its bass held back, the basslines swap
- * over one beat-ish window at the midpoint, then A fades out over the second half.
- *
- * Gains are linear (0 to 1); bass is a low-shelf cut in decibels (0 = untouched).
- */
-export function blendLevels(progress) {
-  const p = Math.min(1, Math.max(0, progress));
-  const swap = Math.min(1, Math.max(0, (p - 0.47) / 0.06));
+  const exits = exitPoints(a.grid, a.cues, a.duration, overlap, a.energy);
+  if (!exits.points.length) return { error: `The first track is too short for a ${bars}-bar blend.` };
+  const entries = entryPoints(b.grid, b.cues, b.duration, b.energy);
   return {
-    aGain: p < 0.5 ? 1 : Math.cos(((p - 0.5) / 0.5) * (Math.PI / 2)),
-    bGain: p < 0.5 ? Math.sin((p / 0.5) * (Math.PI / 2)) : 1,
-    aBass: -24 * swap,
-    bBass: -24 * (1 - swap),
+    bars,
+    overlap,
+    rate: tempoRate(a.grid.bpm, b.grid.bpm),
+    exits: exits.points,
+    exitDefault: exits.best,
+    entries: entries.points,
+    entryDefault: entries.best,
   };
 }
