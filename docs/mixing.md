@@ -97,3 +97,26 @@ re-imports and analyser upgrades.
 ## Export
 
 Export to CSV (opens in Excel and Sheets) or straight to a new Spotify playlist.
+
+## Try the blend
+
+Hear the end of one track run into the start of another, beats lined up, before you commit
+to the pair. In any row's ⋯ menu, **Try the blend from “…”** starts from the track you are
+mixing from (or the one playing) and blends into that row. Both must be your own files.
+
+- **Beats and bars come from Serato.** The app reads the beatgrid and cue points Serato
+  saved in each file's tags (`src/lib/seratoTags.js`); nothing is written back.
+- **Mix points.** The second track comes in at its earliest cue, else its first bar. The
+  first is left at a late cue when one leaves room, else at an 8-bar boundary near the end.
+  Both are menus, so you can pick another.
+- **Tempo.** The second track is played slightly faster or slower to match the first, like
+  a turntable's pitch fader, so its pitch moves with it (1% is about a sixth of a semitone).
+  It eases back to its own tempo once the first has gone.
+- **The blend** runs 8, 16 or 32 bars: the second track fades up with its bass held back,
+  the basslines swap at the midpoint, and the first fades out.
+- **If it sounds off,** shift the second track by a beat (Serato's bar 1 is sometimes a
+  beat out) or by 10 ms (browsers decode MP3s a few milliseconds apart from Serato).
+
+Both files are decoded into memory and played as Web Audio buffers (`src/stores/blend.js`),
+so the start, fades and bass swap are scheduled on the audio clock, to the sample. Two
+`<audio>` elements steered by speed changes were tried first and stuttered in the Mac app.

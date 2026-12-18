@@ -6,11 +6,11 @@
       <button
         type="button"
         class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors pointer-coarse:h-10"
-        :class="inBrowsedCrate ? 'border-accent bg-accent-soft font-medium text-text' : 'border-border text-muted hover:border-border-strong hover:text-text'"
-        :aria-label="`Browse crates${inBrowsedCrate ? `, viewing ${crates.activePath.join(' › ')}` : ''}`"
+        :class="highlighted ? 'border-accent bg-accent-soft font-medium text-text' : 'border-border text-muted hover:border-border-strong hover:text-text'"
+        :aria-label="picker ? `Filter by crate: ${label}` : `Browse crates${inBrowsedCrate ? `, viewing ${label}` : ''}`"
       >
         <FolderTree class="size-4" />
-        <span class="max-w-48 truncate">{{ inBrowsedCrate ? crates.activePath.join(' › ') : 'Browse crates' }}</span>
+        <span class="max-w-48 truncate">{{ label }}</span>
         <ChevronDown class="size-3.5" />
       </button>
     </PopoverTrigger>
@@ -31,6 +31,14 @@
           clearable
           clear-label="crate search"
         />
+        <button
+          v-if="picker && modelValue"
+          type="button"
+          class="mt-2 flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-muted hover:bg-surface-2 hover:text-text pointer-coarse:h-10"
+          @click="pick(null)"
+        >
+          <X class="size-4" /> Any crate
+        </button>
         <div
           ref="list"
           class="mt-2 max-h-[min(28rem,60dvh)] overflow-y-auto overscroll-contain"
@@ -55,6 +63,7 @@
                 :key="node.crate.id"
                 :node="node"
                 :force-open="Boolean(query)"
+                :current-id="picker ? (modelValue ?? '') : undefined"
                 @pick="pick"
               />
             </ul>
@@ -74,15 +83,24 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent } from 'reka-ui';
-import { FolderTree, ChevronDown, Search, Folder, Disc3, History } from '@lucide/vue';
+import { FolderTree, ChevronDown, Search, Folder, Disc3, History, X } from '@lucide/vue';
 import TextInput from './ui/TextInput.vue';
 import CrateTreeNode from './CrateTreeNode.vue';
 import { floatingPanel } from './ui/menu.js';
 import { useCratesStore } from '@/stores/crates.js';
+import { cratePath } from '@/lib/crates.js';
 import { useUi } from '@/composables/useUi.js';
 
+const props = defineProps({
+  /** Choose a crate (v-model, an id or null) instead of opening one. */
+  picker: Boolean,
+  modelValue: { type: String, default: null },
+});
+const emit = defineEmits(['update:modelValue']);
+
 const crates = useCratesStore();
-const open = useUi().crateBrowserOpen;
+// The browser opens from the menu bar too (⌘K); a picker keeps its own state.
+const open = props.picker ? ref(false) : useUi().crateBrowserOpen;
 const query = ref('');
 const list = ref(null);
 
@@ -128,8 +146,17 @@ const visibleGroups = computed(() => {
     .filter((g) => g.nodes.length);
 });
 
+const path = (crate) => cratePath(crate, new Map(crates.crates.map((c) => [c.id, c]))).join(' › ');
+const picked = computed(() => (props.picker && props.modelValue ? crates.byId(props.modelValue) : null));
+const highlighted = computed(() => (props.picker ? Boolean(picked.value) : inBrowsedCrate.value));
+const label = computed(() => {
+  if (props.picker) return picked.value ? path(picked.value) : 'Crate';
+  return inBrowsedCrate.value ? crates.activePath.join(' › ') : 'Browse crates';
+});
+
 function pick(id) {
-  crates.open(id);
+  if (props.picker) emit('update:modelValue', id);
+  else crates.open(id);
   open.value = false;
 }
 </script>

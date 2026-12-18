@@ -2,7 +2,7 @@
   <div :class="dense ? 'space-y-5' : 'space-y-7'">
     <!-- Which library: shown once there's more than one source. -->
     <section
-      v-if="filters.hasMultipleSources"
+      v-if="filters.hasMultipleSources || crates.crates.length"
       aria-labelledby="f-source"
       class="space-y-3"
     >
@@ -13,6 +13,7 @@
         Source
       </h3>
       <div
+        v-if="filters.hasMultipleSources"
         role="radiogroup"
         aria-labelledby="f-source"
         class="flex flex-wrap gap-2"
@@ -29,6 +30,20 @@
           {{ option.label }}
           <span class="text-xs text-subtle tabular">{{ filters.sourceCounts[option.value].toLocaleString() }}</span>
         </button>
+      </div>
+      <!-- One crate (with anything nested in it), so every filter below works on it. -->
+      <div
+        v-if="crates.crates.length"
+        class="flex flex-wrap items-center gap-2"
+      >
+        <CrateBrowser
+          v-model="filters.crateFilter"
+          picker
+        />
+        <span
+          v-if="filters.filterCrate"
+          class="text-xs text-muted"
+        >Only tracks in this crate.</span>
       </div>
     </section>
 
@@ -296,6 +311,7 @@ import TextInput from './ui/TextInput.vue';
 import Switch from './ui/Switch.vue';
 import RangeSlider from './ui/RangeSlider.vue';
 import CamelotWheel from './CamelotWheel.vue';
+import CrateBrowser from './CrateBrowser.vue';
 import { useFiltersStore } from '@/stores/filters.js';
 import { useLibraryStore } from '@/stores/library.js';
 import { codeFor, SOURCE_FILTERS } from '@/lib/trackInfo.js';
@@ -370,7 +386,7 @@ const visibleGenres = computed(() =>
 /** How many tracks sit in each key — makes the wheel a map, not just a control. */
 const keyCounts = computed(() => {
   const counts = {};
-  for (const track of library.tracks) {
+  for (const track of filters.sourceTracks) {
     const code = codeFor(track);
     if (code) counts[code] = (counts[code] || 0) + 1;
   }

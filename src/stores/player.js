@@ -17,10 +17,24 @@ import { localFile } from '../services/localFiles.js';
 let audio = null;
 let objectUrl = null;
 
-/** Stored waveform for a track, if it was made by the current algorithm. */
-async function cachedWaveform(id) {
-  const stored = await getWaveform(id).catch(() => null);
-  return stored?.version === WAVEFORM_VERSION ? stored : null;
+/** Previews are 30 seconds; anything this short was drawn from one. */
+const PREVIEW_SECONDS = 35;
+
+/**
+ * Stored waveform for a track, if it was made by the current algorithm and
+ * matches what is about to play. One is stored per track, and it may have been
+ * drawn from a 30-second preview (during analysis, or before the track was
+ * linked to your own file), so a full-length play must not reuse that one.
+ *
+ * @param full  true when the whole file is playing, false for a preview
+ */
+async function cachedWaveform(track, full) {
+  const stored = await getWaveform(track.id).catch(() => null);
+  if (stored?.version !== WAVEFORM_VERSION) return null;
+  if (!full) return stored.duration <= PREVIEW_SECONDS ? stored : null;
+  const seconds = track.durationMs ? track.durationMs / 1000 : null;
+  // Within 10% of the track's length; with no length known, just longer than a preview.
+  return (seconds ? stored.duration >= seconds * 0.9 : stored.duration > PREVIEW_SECONDS) ? stored : null;
 }
 
 export const usePlayerStore = defineStore('player', {
@@ -126,12 +140,12 @@ export const usePlayerStore = defineStore('player', {
     },
 
     /** Decode and draw a waveform for a track that doesn't have one stored. */
-    async buildWaveform(id, bytes) {
+    async buildWaveform(id, bytes, { store = true } = {}) {
       this.waveformLoading = true;
       try {
         const pcm = await decodeAudio(bytes);
         const waveform = await waveformInWorker(pcm);
-        await putWaveform(id, waveform).catch(() => {});
+        if (store) await putWaveform(id, waveform).catch(() => {});
         if (this.track?.id === id) this.waveform = markRaw({ id, ...waveform });
       } catch {
         /* no waveform; the bar falls back to a plain progress line */
@@ -153,7 +167,7 @@ export const usePlayerStore = defineStore('player', {
       if (!canReadLocalLibraries) return false;
       const bytes = await readAudioFile(track.serato.path);
       if (this.loadingId !== track.id) return true;
-      const cached = await cachedWaveform(track.id);
+      const cached = await cachedWaveform(track, true);
       if (this.loadingId !== track.id) return true;
       this.waveform = cached ? markRaw(cached) : null;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -182,7 +196,7 @@ export const usePlayerStore = defineStore('player', {
         // A file dropped this session plays from the file itself, full length.
         const file = localFile(track.id);
         if (file) {
-          const cached = await cachedWaveform(track.id);
+          const cached = await cachedWaveform(track, true);
           if (this.loadingId !== track.id) return;
           this.waveform = cached ? markRaw(cached) : null;
           if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -191,6 +205,7 @@ export const usePlayerStore = defineStore('player', {
           await player.play();
           this.currentId = track.id;
           this.updateMediaMetadata(track);
+          if (!cached) file.arrayBuffer().then((bytes) => this.buildWaveform(track.id, bytes)).catch(() => {});
           return;
         }
 
@@ -219,9 +234,12 @@ export const usePlayerStore = defineStore('player', {
         // A later press may have superseded this one while we were resolving.
         if (this.loadingId !== track.id) return;
 
-        const cached = await cachedWaveform(track.id);
+        const cached = await cachedWaveform(track, false);
         if (this.loadingId !== track.id) return;
         this.waveform = cached ? markRaw(cached) : null;
+        // A full-length waveform already stored (your file, now unavailable) is
+        // worth more than a preview's: draw this one without replacing it.
+        const keepStored = !cached && (await getWaveform(track.id).catch(() => null))?.duration > PREVIEW_SECONDS;
 
         /*
          * Download once, use twice: the bytes become a Blob for playback (so a
@@ -250,7 +268,7 @@ export const usePlayerStore = defineStore('player', {
         this.currentId = track.id;
         this.updateMediaMetadata(track);
 
-        if (!cached && bytes) this.buildWaveform(track.id, bytes);
+        if (!cached && bytes) this.buildWaveform(track.id, bytes, { store: !keepStored });
       } catch (error) {
         if (this.loadingId === track.id) {
           this.error = error?.message || 'Could not play preview.';

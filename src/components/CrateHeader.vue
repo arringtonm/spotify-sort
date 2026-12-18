@@ -70,6 +70,14 @@
           <Sparkles /> Find more
         </Button>
         <Button
+          variant="secondary"
+          size="sm"
+          title="Show this crate in All tracks, where keys, tempo, genre and the other filters apply"
+          @click="filterCrate"
+        >
+          <ListFilter /> Filter
+        </Button>
+        <Button
           v-if="deletable"
           variant="danger-ghost"
           size="icon-sm"
@@ -157,19 +165,27 @@
 
 <script setup>
 import { computed } from 'vue';
-import { FolderOpen, X, PenLine, Trash2, Sparkles } from '@lucide/vue';
+import { FolderOpen, X, PenLine, Trash2, Sparkles, ListFilter } from '@lucide/vue';
 import { useUi } from '@/composables/useUi.js';
 import { canSeed } from '@/lib/trackInfo.js';
 import { transition } from '@/lib/mixScore.js';
 import Button from './ui/Button.vue';
 import ExportMenu from './ExportMenu.vue';
 import { useCratesStore } from '@/stores/crates.js';
+import { useFiltersStore } from '@/stores/filters.js';
 import { formatTotalDuration } from '@/lib/crates.js';
 
 const props = defineProps({ variant: { type: String, default: 'inline' } });
 const sidebar = computed(() => props.variant === 'sidebar');
 
 const crates = useCratesStore();
+const filters = useFiltersStore();
+
+/** Leave the crate's own view for All tracks narrowed to it, where every filter works. */
+function filterCrate() {
+  filters.crateFilter = crates.activeId;
+  crates.close();
+}
 const ui = useUi();
 /** Up to five measured tracks spread across the crate, to discover around. */
 const discoverSeeds = computed(() => {

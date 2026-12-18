@@ -38,6 +38,12 @@
         >
           <Sparkles /> Find new tracks like this
         </MenuItem>
+        <MenuItem
+          v-if="blendFrom"
+          @select="blend.load(blendFrom, track)"
+        >
+          <Blend /> Try the blend from “{{ blendFrom.title }}”
+        </MenuItem>
         <MenuItem @select="$emit('edit')">
           <PenLine /> Correct tempo or key
         </MenuItem>
@@ -127,6 +133,7 @@ import {
   DropdownMenuItemIndicator,
 } from 'reka-ui';
 import {
+  Blend,
   EllipsisVertical,
   Play,
   Pause,
@@ -151,6 +158,9 @@ import { useCratesStore } from '@/stores/crates.js';
 import { canSeed, spotifyUrl } from '@/lib/trackInfo.js';
 import { openExternal } from '@/platform/index.js';
 import { useUi } from '@/composables/useUi.js';
+import { useBlendStore } from '@/stores/blend.js';
+import { useFiltersStore } from '@/stores/filters.js';
+import { canReadLocalLibraries } from '@/services/localLibraries.js';
 
 const props = defineProps({ track: { type: Object, required: true } });
 defineEmits(['seed', 'edit']);
@@ -159,6 +169,20 @@ const player = usePlayerStore();
 const toasts = useToastStore();
 const crates = useCratesStore();
 const ui = useUi();
+const blend = useBlendStore();
+const filters = useFiltersStore();
+
+const hasFile = (t) => Boolean(t?.serato?.path && !t.serato.missing);
+/**
+ * The track a blend into this one would start from: the one you're mixing from,
+ * else the one playing. Both need to be your own files (previews are 30 seconds
+ * of mid-track, with no beatgrid).
+ */
+const blendFrom = computed(() => {
+  if (!canReadLocalLibraries || !hasFile(props.track)) return null;
+  const from = filters.seedTrack ?? player.track;
+  return hasFile(from) && from.id !== props.track.id ? from : null;
+});
 const url = computed(() => spotifyUrl(props.track));
 const usedIn = computed(() => crates.usage.get(props.track.id) ?? []);
 

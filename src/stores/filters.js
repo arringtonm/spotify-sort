@@ -73,6 +73,9 @@ export const useFiltersStore = defineStore('filters', {
     // Sort inside an open crate: null = the crate's own order. Kept apart from
     // `sort` so a crate opens in its order and the library keeps its sort.
     crateSort: null,
+    // Narrow the main view to one crate (and anything nested in it), so every
+    // other filter works on a crate. A crate id, or null for the whole library.
+    crateFilter: null,
     seedTrack: null,
     // Genre-dependent: 3 suits house, wider suits open-format sets.
     bpmTolerance: 3,
@@ -204,10 +207,43 @@ export const useFiltersStore = defineStore('filters', {
      * Genre, source and "not used before" narrow every mode, including set
      * building: they say *which tracks are candidates*, not how they mix.
      */
+    /** The crate the main view is narrowed to, if it still exists. */
+    filterCrate() {
+      return this.crateFilter ? useCratesStore().byId(this.crateFilter) : null;
+    },
+
+    /** Ids of every track in that crate and the crates nested in it; null = no crate filter. */
+    crateFilterIds() {
+      const crate = this.filterCrate;
+      if (!crate) return null;
+      const crates = useCratesStore();
+      const ids = new Set();
+      const walk = (c) => {
+        c.trackIds.forEach((id) => ids.add(id));
+        crates.childrenOf(c.id).forEach(walk);
+      };
+      walk(crate);
+      return ids;
+    },
+
+    /** The library narrowed by Source only (which library, which crate): what the key wheel counts. */
+    sourceTracks() {
+      const inCrate = this.crateFilterIds;
+      let out = useLibraryStore().tracks;
+      if (inCrate) out = out.filter((t) => inCrate.has(t.id));
+      if (this.sourceFilter !== 'all') out = out.filter((t) => matchesSource(t, this.sourceFilter));
+      return out;
+    },
+
     genrePool() {
       const usage = useCratesStore().usage;
+      const inCrate = this.crateFilterIds;
       return (pool) => {
         let out = pool;
+        if (inCrate) {
+          const seedId = this.seedTrack?.id;
+          out = out.filter((t) => t.id === seedId || inCrate.has(t.id));
+        }
         if (this.genres.length) out = out.filter((t) => (t.genres || []).some((g) => this.genres.includes(g)));
         if (this.sourceFilter !== 'all') out = out.filter((t) => matchesSource(t, this.sourceFilter));
         if (this.energyActive) {
@@ -331,6 +367,7 @@ export const useFiltersStore = defineStore('filters', {
       // Key and tempo step aside while mixing (the seed card says so); genre and
       // search still narrow, so they still show.
       const scope = () => {
+        if (this.filterCrate) chips.push({ id: 'crate', label: `Crate: ${this.filterCrate.name}` });
         if (this.sourceFilter !== 'all') {
           chips.push({ id: 'source', label: SOURCE_FILTERS.find((f) => f.value === this.sourceFilter)?.label ?? this.sourceFilter });
         }
@@ -459,6 +496,7 @@ export const useFiltersStore = defineStore('filters', {
       this.matchMultiples = false;
       this.includeUnknown = true;
       this.sourceFilter = 'all';
+      this.crateFilter = null;
       this.hideUsed = false;
       this.energyRange = [1, 10];
       this.yearRange = null;
@@ -486,6 +524,7 @@ export const useFiltersStore = defineStore('filters', {
         this.matchMultiples = false;
       } else if (id === 'unknown') this.includeUnknown = true;
       else if (id === 'source') this.sourceFilter = 'all';
+      else if (id === 'crate') this.crateFilter = null;
       else if (id === 'used') this.hideUsed = false;
       else if (id === 'energy') this.energyRange = [1, 10];
       else if (id === 'year') this.yearRange = null;

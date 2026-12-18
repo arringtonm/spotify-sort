@@ -12,26 +12,36 @@
       aria-label="Now playing"
     >
       <div class="mx-auto flex max-w-[1600px] items-center gap-3 px-3 py-2 sm:px-5">
-        <span class="relative size-11 shrink-0 overflow-hidden rounded-md bg-surface-3">
-          <img
-            v-if="track.artwork"
-            :src="track.artwork"
-            alt=""
-            class="size-full object-cover"
-          >
-          <Disc3
-            v-else
-            class="absolute inset-0 m-auto size-5 text-subtle"
-            aria-hidden="true"
-          />
-        </span>
-        <div class="min-w-0 flex-1 sm:w-56 sm:flex-none">
-          <p class="truncate text-sm font-medium">
-            {{ track.title }}
-          </p>
-          <p class="truncate text-xs text-muted">
-            {{ track.artist }}
-          </p>
+        <!-- Drag the playing track onto a crate, the same as a row in the list. -->
+        <div
+          class="flex min-w-0 flex-1 cursor-grab items-center gap-3 active:cursor-grabbing sm:flex-none"
+          draggable="true"
+          title="Drag to a crate"
+          @dragstart="drag.start($event, track)"
+          @dragend="drag.end()"
+        >
+          <span class="relative size-11 shrink-0 overflow-hidden rounded-md bg-surface-3">
+            <img
+              v-if="track.artwork"
+              :src="track.artwork"
+              alt=""
+              draggable="false"
+              class="size-full object-cover"
+            >
+            <Disc3
+              v-else
+              class="absolute inset-0 m-auto size-5 text-subtle"
+              aria-hidden="true"
+            />
+          </span>
+          <div class="min-w-0 flex-1 sm:w-56 sm:flex-none">
+            <p class="truncate text-sm font-medium">
+              {{ track.title }}
+            </p>
+            <p class="truncate text-xs text-muted">
+              {{ track.artist }}
+            </p>
+          </div>
         </div>
 
         <div class="hidden min-w-0 flex-1 items-center gap-3 sm:flex">
@@ -118,9 +128,11 @@ import Button from './ui/Button.vue';
 import WaveformCanvas from './WaveformCanvas.vue';
 import KeyBadge from './KeyBadge.vue';
 import { usePlayerStore } from '@/stores/player.js';
+import { useTrackDrag } from '@/composables/useTrackDrag.js';
 import { formatTempo, canSeed } from '@/lib/trackInfo.js';
 
 const player = usePlayerStore();
+const drag = useTrackDrag();
 const { mixFrom } = useMix();
 const track = computed(() => player.track);
 
