@@ -1,3 +1,4 @@
+import { parseYear } from '../lib/trackInfo.js';
 /**
  * Deezer lookups.
  *
@@ -168,6 +169,7 @@ export function normaliseDeezerTrack(row, album = null) {
     artistIds: [],
     title: row.title ?? row.title_short ?? 'Unknown',
     album: art?.title ?? null,
+    year: parseYear(row.release_date ?? art?.release_date),
     artwork: art?.cover_medium ?? art?.cover_small ?? null,
     isrc: row.isrc ?? null,
     durationMs: row.duration ? row.duration * 1000 : null,

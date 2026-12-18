@@ -118,7 +118,7 @@ function run(storeName, mode, body) {
 /** Fields an import must never clobber — they are earned, not fetched. */
 const ANALYSIS_FIELDS = [
   'tempo', 'key', 'mode', 'pitchClass', 'tempoSource', 'keySource',
-  'keyConfident', 'keyStrength', 'deezerId', 'analysisState', 'attempts', 'lastError',
+  'keyConfident', 'keyStrength', 'keyModel', 'deezerId', 'analysisState', 'attempts', 'lastError',
 ];
 
 /**
@@ -150,6 +150,9 @@ export async function putTracks(incoming) {
               merged[field] = existing[field];
             }
           }
+          // A source that doesn't know the genres or year mustn't blank them.
+          if (!plain.genres?.length && existing.genres?.length) merged.genres = existing.genres;
+          if (plain.year == null && existing.year != null) merged.year = existing.year;
           // A dead end ("no preview") is worth retrying once a preview turns up.
           if (merged.analysisState === UNAVAILABLE && plain.previewUrl && !existing.previewUrl) {
             merged.analysisState = PENDING;

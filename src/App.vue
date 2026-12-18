@@ -29,10 +29,12 @@ import { useToastStore } from './stores/toasts.js';
 import { useUi } from './composables/useUi.js';
 import { useTheme } from './composables/useTheme.js';
 import { useAppMenu } from './composables/useAppMenu.js';
+import { useNavHistory } from './composables/useNavHistory.js';
 import { isTauri } from './platform/index.js';
 
 useTheme();
 useAppMenu();
+useNavHistory().install();
 const ui = useUi();
 const player = usePlayerStore();
 const toasts = useToastStore();

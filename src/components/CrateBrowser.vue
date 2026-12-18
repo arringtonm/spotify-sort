@@ -20,6 +20,7 @@
         align="start"
         :side-offset="6"
         :collision-padding="12"
+        @wheel="containWheel"
       >
         <TextInput
           v-model="query"
@@ -30,7 +31,10 @@
           clearable
           clear-label="crate search"
         />
-        <div class="mt-2 max-h-[min(28rem,60dvh)] overflow-y-auto">
+        <div
+          ref="list"
+          class="mt-2 max-h-[min(28rem,60dvh)] overflow-y-auto overscroll-contain"
+        >
           <template
             v-for="group in visibleGroups"
             :key="group.key"
@@ -80,6 +84,22 @@ import { useUi } from '@/composables/useUi.js';
 const crates = useCratesStore();
 const open = useUi().crateBrowserOpen;
 const query = ref('');
+const list = ref(null);
+
+/**
+ * Keep the wheel inside the menu. Without this, reaching the end of the list
+ * (or scrolling over the search field) scrolled the track list behind it, which
+ * also carried the menu off screen.
+ */
+function containWheel(event) {
+  const el = list.value;
+  if (!el) return;
+  const atTop = el.scrollTop <= 0;
+  const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+  if (!el.contains(event.target) || (event.deltaY < 0 && atTop) || (event.deltaY > 0 && atEnd)) {
+    event.preventDefault();
+  }
+}
 
 /** The chip row shows your top-level crates; anything else is "in the browser". */
 const inBrowsedCrate = computed(() => {

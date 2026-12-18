@@ -1,16 +1,12 @@
 import { toPitchClass, normaliseMode } from './musicalKey.js';
 import { measureEnergyFeatures } from './energy.js';
 
+import { KEYSH_CONFIDENT } from './keysh.js';
+
 /**
- * Essentia's key `strength` predicts correctness, measured over 102 tracks with
- * known Spotify keys:
- *
- *   strength 0.70-0.80   23% correct
- *   strength 0.80-0.90   34% correct
- *   strength >= 0.90     64% correct  (mode 88%)
- *
- * Below this line an estimate is worse than a coin flip on mode, so the UI marks
- * it uncertain and refuses to build mix suggestions from it.
+ * Only for the fallback: when Keysh can't run, Essentia's KeyExtractor supplies
+ * the key, and its `strength` at or above this was right 64% of the time
+ * (below it, worse than a coin flip on mode).
  */
 export const KEY_CONFIDENCE_THRESHOLD = 0.9;
 
@@ -21,7 +17,8 @@ export const KEY_CONFIDENCE_THRESHOLD = 0.9;
  * being served silently stale.
  */
 // 3: adds energy features (loudness, onset rate, brightness, danceability).
-export const ANALYZER_VERSION = 3;
+// 4: key comes from Keysh (src/lib/keysh.js) instead of Essentia's KeyExtractor.
+export const ANALYZER_VERSION = 4;
 
 /** Average channels down to mono. Essentia's estimators take a single vector. */
 export function toMono(channels, length) {
@@ -37,7 +34,7 @@ export function toMono(channels, length) {
 }
 
 /**
- * Estimate tempo and key from raw PCM.
+ * Estimate tempo and energy from raw PCM, and attach the key.
  *
  * This exists because Spotify's /v1/audio-features — the original source of every
  * tempo and key in this project — was restricted on 27 Nov 2024, and no free API
@@ -46,21 +43,36 @@ export function toMono(channels, length) {
  * @param essentia  an initialised Essentia instance
  * @param mono      Float32Array of mono samples
  * @param sampleRate
+ * @param keysh     Keysh's answer for the same audio ({ pitchClass, mode,
+ *                  confidence }), or null to fall back to Essentia's own key
  */
-export function analyzePcm(essentia, mono, sampleRate) {
+export function analyzePcm(essentia, mono, sampleRate, keysh = null) {
   const vector = essentia.arrayToVector(mono);
   try {
     const rhythm = essentia.RhythmExtractor2013(vector, 208, 'multifeature', 40);
     const percival = essentia.PercivalBpmEstimator(
       vector, 1024, 2048, 128, 128, 210, 50, sampleRate
     );
-    // Params from a grid sweep over 26 tracks with known Spotify keys
-    // (profile x hpcpSize x maxFrequency x frameSize). This combination won at
-    // 42% exact / 65% Camelot-adjacent. That is the realistic ceiling for a 30s
-    // preview, so key is treated as an estimate everywhere downstream.
-    const key = essentia.KeyExtractor(
-      vector, true, 8192, 4096, 12, 3500, 60, 25, 0.2, 'bgate', sampleRate
-    );
+    // Fallback only. Params from a grid sweep over 26 tracks with known keys
+    // (profile x hpcpSize x maxFrequency x frameSize).
+    const key = keysh
+      ? null
+      : essentia.KeyExtractor(vector, true, 8192, 4096, 12, 3500, 60, 25, 0.2, 'bgate', sampleRate);
+    const keyFields = keysh
+      ? {
+          pitchClass: keysh.pitchClass,
+          mode: keysh.mode,
+          keyStrength: Number(keysh.confidence.toFixed(3)),
+          keyConfident: keysh.confidence >= KEYSH_CONFIDENT,
+          keyModel: 'keysh',
+        }
+      : {
+          pitchClass: toPitchClass(key.key),
+          mode: normaliseMode(key.scale),
+          keyStrength: Number(Number(key.strength).toFixed(3)),
+          keyConfident: Number(key.strength) >= KEY_CONFIDENCE_THRESHOLD,
+          keyModel: 'essentia',
+        };
 
     // RhythmExtractor2013 reports a confidence; prefer it when it is sure and
     // fall back to Percival, which is steadier on sparse or ambient material.
@@ -71,10 +83,7 @@ export function analyzePcm(essentia, mono, sampleRate) {
       tempo: Number((useRhythm ? Number(rhythm.bpm) : Number(percival.bpm)).toFixed(2)),
       tempoConfidence: Number.isFinite(confidence) ? Number(confidence.toFixed(2)) : null,
       tempoAlt: Number((useRhythm ? Number(percival.bpm) : Number(rhythm.bpm)).toFixed(2)),
-      pitchClass: toPitchClass(key.key),
-      mode: normaliseMode(key.scale),
-      keyStrength: Number(Number(key.strength).toFixed(3)),
-      keyConfident: Number(key.strength) >= KEY_CONFIDENCE_THRESHOLD,
+      ...keyFields,
       analyzerVersion: ANALYZER_VERSION,
       features: (() => {
         try {
@@ -83,7 +92,7 @@ export function analyzePcm(essentia, mono, sampleRate) {
           return null;
         }
       })(),
-      // Tempo is reliable (~91-95% usable on validation); key is not.
+      // Measured, not read from a tag: shown as an estimate.
       estimated: true,
     };
   } finally {

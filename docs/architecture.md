@@ -20,7 +20,8 @@ src/
 │   ├── camelot.js             compatibility, set building, tempo relations
 │   ├── mixScore.js            best-match scoring with reasons; transition check
 │   ├── energy.js              energy 1–10 and danceability from measured features
-│   ├── analyzeAudio.js        Essentia wrapper, confidence, ANALYZER_VERSION
+│   ├── analyzeAudio.js        Essentia wrapper (tempo, energy), ANALYZER_VERSION
+│   ├── cqt.js, keysh.js       Key detection: spectrogram + Keysh model
 │   ├── waveform.js            3-band crossover waveform, colour mapping
 │   ├── seratoDb.js            Serato `database V2` and `.crate` parser
 │   ├── seratoMerge.js         link Serato files to existing tracks, either import order
@@ -44,7 +45,7 @@ src/
 │   ├── enrich.js              decode + analysis orchestration
 │   ├── analysisQueue.js       resumable per-track queue
 │   ├── workerPool.js          sized to hardwareConcurrency
-│   ├── analysis.worker.js     Essentia + waveform off-thread
+│   ├── analysis.worker.js     Essentia, Keysh + waveform off-thread
 │   ├── waveform.worker.js     waveform only, for playback backfill
 │   ├── db.js                  IndexedDB: tracks, enrichment, overrides, waveforms
 │   └── storage.js, localFiles.js

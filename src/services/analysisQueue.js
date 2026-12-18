@@ -121,6 +121,7 @@ export function createAnalysisRun({ concurrency = 4 } = {}) {
             keySource: merged.keySource ?? null,
             keyConfident: merged.keyConfident ?? null,
             keyStrength: merged.keyStrength ?? null,
+            keyModel: merged.keyModel ?? null,
             deezerId: entry?.deezerId ?? null,
             features: merged.features ?? null,
             analysisState: state,

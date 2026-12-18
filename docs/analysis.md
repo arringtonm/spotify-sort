@@ -13,8 +13,8 @@ registered a client ID. No free API returns musical key at all.
 So the app computes it:
 
 ```
-Spotify ──► ISRC ──► Deezer ──► 30s preview ──► decodeAudioData ──► worker pool ──► Essentia
-(library)           (match)     (mp3)          (main thread)      (transfer)     (BPM + key)
+Spotify ──► ISRC ──► Deezer ──► 30s preview ──► decodeAudioData ──► worker pool ──► Essentia (BPM, energy)
+(library)           (match)     (mp3)          (main thread)      (transfer)     └► Keysh (key)
 ```
 
 Measured, not assumed:
@@ -25,23 +25,60 @@ Measured, not assumed:
 | Deezer's own `bpm` | ~30% populated; accurate where present (0.13 median error) |
 | Deezer key | Does not exist |
 | Analyser tempo | **91–95% usable** |
-| Analyser key | **22% exact** — see confidence below |
+| Analyser key | **62–67% exact, 80–84% exact or harmonically adjacent** (below) |
 
-**Tempo is trustworthy. Key is not**, and the UI says so rather than pretending otherwise.
-What rescues key is that Essentia's `strength` predicts correctness:
+## Key detection: Keysh
 
-| `keyStrength` | n | key correct | mode correct |
+Key comes from [Keysh](https://github.com/dmckean44/keysh), a small neural network (162,000
+weights, 0.67 MB) that reads a constant-Q spectrogram and gives a probability for each of
+the 24 keys. It replaced Essentia's `KeyExtractor` after both were scored on 151 tracks from
+the [GiantSteps key dataset](https://github.com/GiantSteps/giantsteps-key-dataset) (house,
+techno, drum and bass, keys checked by people):
+
+| | Exactly right | Right, relative or a fifth away | Unrelated key |
 |---|---|---|---|
-| 0.70–0.80 | 13 | 23% | 54% |
-| 0.80–0.90 | 64 | 34% | 61% |
-| **≥ 0.90** | **25** | **64%** | **88%** |
+| Essentia, 2 min | 57.0% | 78.1% | 15.2% |
+| **Keysh, 2 min** | **67.5%** | **84.1%** | 13.2% |
+| Essentia, 30 s | 51.7% | 74.8% | 19.2% |
+| **Keysh, 30 s** | **61.6%** | **80.1%** | 15.2% |
 
-Keys at or above `0.90` show `~`. Below it the key pill renders dashed and dimmed, with its
-calibrated chance of being exactly right printed *beside* the pill (`12B` `34%`) — the pill
-is the key, the number is how far to trust it. A `?` means no strength was stored. Every track with a tempo and a key can start a mix; uncertain
-keys are still suggested, but ranked behind confident ones (a key-risk penalty added to the
-tempo distance, `keyRisk` in `src/lib/trackInfo.js`), and the mix card says how sure the
-starting key is. `KEY_CONFIDENCE_THRESHOLD` lives in `src/lib/analyzeAudio.js`.
+The 30-second rows use the middle of each clip, like a preview. An earlier test against old
+Spotify key labels could not rank the two: both analysers often agreed with each other
+against the label.
+
+Running both and comparing adds almost nothing. With Keysh's probability at 0.7 or more it
+was right 81% of the time when Essentia agreed and 76% when it didn't; what predicts a
+correct key is Keysh's own probability:
+
+| Keysh probability (`keyStrength`) | n | key correct |
+|---|---|---|
+| below 0.50 | 68 | 34% |
+| 0.50–0.70 | 64 | 53% |
+| **0.70 or more** | **170** | **80%** |
+
+(Both clip lengths pooled.) So Essentia's key is no longer computed; it remains only as a
+fallback if the model can't load.
+
+Keys at `0.70` or more show `~`. Below it the key pill renders dashed and dimmed, with its
+measured chance of being exactly right printed *beside* the pill (`12B` `50%`) — the pill
+is the key, the number is how far to trust it. A `?` means no strength was stored. Every
+track with a tempo and a key can start a mix; uncertain keys are still suggested, but ranked
+behind confident ones (a key-risk penalty added to the tempo distance, `keyRisk` in
+`src/lib/trackInfo.js`), and the mix card says how sure the starting key is.
+
+**How it runs.** `src/lib/cqt.js` computes the spectrogram in JavaScript (Keysh itself uses
+Python's librosa), and `src/lib/keysh.js` runs the model with ONNX Runtime's WebAssembly
+build inside the analysis worker. `scripts/validate-keysh.mjs` checks the port against
+Keysh's Python output: on the 151 test clips it picked the same key every time, with
+probabilities within 0.1 points. A two-minute clip takes about 0.7 s.
+
+**Older estimates.** Each estimated key records which model made it (`keyModel`). Keys from
+the previous analyser keep their old, lower confidence figures until **Re-check estimated
+keys** (in the analysis panel) runs them through Keysh. Keys from DJ software, Spotify and
+your own corrections are never touched.
+
+**Licence.** The model weights are CC BY-NC-SA 4.0 (non-commercial, share-alike); see
+`src/assets/KEYSH-LICENSE.md`.
 
 **And you can always overrule it.** “Correct tempo or key” in any row's menu sets them by hand.
 Manual corrections outrank Serato, Spotify, Deezer and the analyser, persist in IndexedDB, and
@@ -56,7 +93,7 @@ survive re-imports and analyser upgrades.
 - **Web Audio is main-thread only.** Decoding happens on the main thread; PCM transfers
   zero-copy to a pool of workers sized to the machine.
 - **Cache entries are versioned.** Each carries the `ANALYZER_VERSION` that produced it;
-  bumping it transparently recomputes rather than serving stale numbers forever.
+  an entry from an older version is ignored, so the track is analysed afresh next time.
 - **Preview URLs are signed and short-lived**, so they are fetched at press time.
 - **The list is virtualised against the window.** Only visible rows render, and the page
   has a single scroll context (no table-in-a-box), which matters on touch screens.

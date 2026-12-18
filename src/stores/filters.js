@@ -15,7 +15,7 @@ import {
   fromCamelotCode,
 } from '../lib/camelot.js';
 import { displayName } from '../lib/musicalKey.js';
-import { camelotRank, codeFor, matchesSource, trackSources, SOURCE_FILTERS } from '../lib/trackInfo.js';
+import { camelotRank, codeFor, matchesSource, trackSources, trackYear, SOURCE_FILTERS } from '../lib/trackInfo.js';
 import { useLibraryStore } from './library.js';
 import { useCratesStore } from './crates.js';
 import { energyLevel } from '../lib/energy.js';
@@ -27,10 +27,11 @@ export const SORT_FIELDS = [
   { key: 'tempo', label: 'Tempo' },
   { key: 'camelot', label: 'Key' },
   { key: 'energy', label: 'Energy' },
+  { key: 'year', label: 'Year' },
   { key: 'durationMs', label: 'Length' },
 ];
 
-const RANKS = { camelot: camelotRank, energy: energyLevel };
+const RANKS = { camelot: camelotRank, energy: energyLevel, year: trackYear };
 
 /** Choices that are about *how you work*, kept between launches. */
 const PREFS_KEY = 'spotify-sort.filter-prefs';
@@ -67,6 +68,11 @@ export const useFiltersStore = defineStore('filters', {
     hideUsed: false,
     // Energy 1–10 (measured locally). Full range = no filter.
     energyRange: [1, 10],
+    // Release years [from, to]; null = any year (and tracks with none).
+    yearRange: null,
+    // Sort inside an open crate: null = the crate's own order. Kept apart from
+    // `sort` so a crate opens in its order and the library keeps its sort.
+    crateSort: null,
     seedTrack: null,
     // Genre-dependent: 3 suits house, wider suits open-format sets.
     bpmTolerance: 3,
@@ -169,6 +175,25 @@ export const useFiltersStore = defineStore('filters', {
       return useLibraryStore().tracks.reduce((n, t) => n + (t.features ? 1 : 0), 0);
     },
 
+    /** Oldest and newest release year in the library, and how many tracks have one. */
+    yearBounds() {
+      let min = Infinity;
+      let max = -Infinity;
+      let known = 0;
+      for (const t of useLibraryStore().tracks) {
+        const y = trackYear(t);
+        if (y == null) continue;
+        known++;
+        if (y < min) min = y;
+        if (y > max) max = y;
+      }
+      return known ? { min, max, known } : { min: 0, max: 0, known: 0 };
+    },
+    yearActive() {
+      const r = this.yearRange;
+      return Boolean(r) && (r[0] > this.yearBounds.min || r[1] < this.yearBounds.max);
+    },
+
     /** Only offer the Source filter when there is more than one source. */
     hasMultipleSources() {
       const c = this.sourceCounts;
@@ -192,6 +217,15 @@ export const useFiltersStore = defineStore('filters', {
             if (t.id === seedId) return true;
             const e = energyLevel(t);
             return e != null && e >= lo && e <= hi;
+          });
+        }
+        if (this.yearActive) {
+          const [from, to] = this.yearRange;
+          const seedId = this.seedTrack?.id;
+          out = out.filter((t) => {
+            if (t.id === seedId) return true;
+            const y = trackYear(t);
+            return y != null && y >= from && y <= to;
           });
         }
         if (this.hideUsed && usage.size) {
@@ -302,6 +336,10 @@ export const useFiltersStore = defineStore('filters', {
         }
         if (this.hideUsed) chips.push({ id: 'used', label: 'Not in past mixtapes' });
         if (this.energyActive) chips.push({ id: 'energy', label: `Energy ${this.energyRange[0]}–${this.energyRange[1]}` });
+        if (this.yearActive) {
+          const [from, to] = this.yearRange;
+          chips.push({ id: 'year', label: from === to ? `${from}` : `${from}–${to}` });
+        }
       };
       if (this.seedTrack) {
         this.genres.forEach((g) => chips.push({ id: `genre:${g}`, label: g }));
@@ -410,7 +448,7 @@ export const useFiltersStore = defineStore('filters', {
     },
 
     /**
-     * Clear the narrowing filters (keys, tempo, genre, search, source, energy).
+     * Clear the narrowing filters (keys, tempo, genre, search, source, energy, year).
      * Mixing carries on: stopping a mix is its own action.
      */
     resetFilters() {
@@ -423,6 +461,7 @@ export const useFiltersStore = defineStore('filters', {
       this.sourceFilter = 'all';
       this.hideUsed = false;
       this.energyRange = [1, 10];
+      this.yearRange = null;
     },
 
     /** Back to "show everything", and stop mixing. Sort is a view preference, so it stays. */
@@ -449,6 +488,7 @@ export const useFiltersStore = defineStore('filters', {
       else if (id === 'source') this.sourceFilter = 'all';
       else if (id === 'used') this.hideUsed = false;
       else if (id === 'energy') this.energyRange = [1, 10];
+      else if (id === 'year') this.yearRange = null;
       else if (id.startsWith('genre:')) {
         const genre = id.slice('genre:'.length);
         this.genres = this.genres.filter((g) => g !== genre);
@@ -459,6 +499,25 @@ export const useFiltersStore = defineStore('filters', {
       this.genres = this.genres.includes(genre)
         ? this.genres.filter((g) => g !== genre)
         : [...this.genres, genre];
+    },
+
+    /** Sort the open crate by a column; null goes back to the crate's own order. */
+    setCrateSort(key, direction) {
+      if (key == null) {
+        this.crateSort = null;
+        return;
+      }
+      const same = this.crateSort?.key === key;
+      this.crateSort = {
+        key,
+        direction: direction ?? (same && this.crateSort.direction === 'asc' ? 'desc' : 'asc'),
+      };
+    },
+
+    /** A crate's rows in the chosen crate sort (a view only; the crate's order is kept). */
+    sortCrateRows(rows) {
+      if (!this.crateSort) return rows;
+      return sortTracks(rows, { ...this.crateSort, rank: RANKS[this.crateSort.key] });
     },
 
     setSort(key, direction) {

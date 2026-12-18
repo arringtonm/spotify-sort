@@ -83,7 +83,7 @@
             class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-semibold text-accent-fg ring-2 ring-bg tabular"
           >{{ filters.activeFilterCount }}</span>
         </Button>
-        <SortMenu :disabled="Boolean(crates.active)" />
+        <SortMenu :crate="Boolean(crates.active)" />
         <ExportMenu
           :rows="rows"
           :name="crates.active?.name"
@@ -156,6 +156,7 @@
         v-if="rows.length"
         :rows="rows"
         :ordered="ordered"
+        :crate="Boolean(crates.active)"
         :reorderable="canReorder"
         @reorder="(from, to) => crates.moveVisible(crates.activeId, from, to)"
         @remove="removeFromCrate"
@@ -289,16 +290,20 @@ const overrides = useOverridesStore();
 const ui = useUi();
 const crates = useCratesStore();
 
-/** A crate, when open, replaces the library view: its tracks, in its order. */
+/**
+ * A crate, when open, replaces the library view: its tracks, in its order
+ * unless a sort is chosen (which changes the view, never the crate).
+ */
 const rows = computed(() => {
   if (!crates.active) return filters.rows;
   // Search works inside a crate too (a 300-track Serato crate needs it).
   const term = normaliseQuery(filters.query);
-  return term ? crates.activeView.rows.filter((t) => matchesQuery(t, term)) : crates.activeView.rows;
+  const found = term ? crates.activeView.rows.filter((t) => matchesQuery(t, term)) : crates.activeView.rows;
+  return filters.sortCrateRows(found);
 });
-const ordered = computed(() => Boolean(crates.active) || filters.ordered);
-/** Reordering a crate only makes sense when you can see all of it. */
-const canReorder = computed(() => crates.activeEditable && !filters.query);
+const ordered = computed(() => (crates.active ? !filters.crateSort : filters.ordered));
+/** Reordering a crate only makes sense when you can see all of it, in its own order. */
+const canReorder = computed(() => crates.activeEditable && !filters.query && !filters.crateSort);
 const countLabel = computed(() => {
   if (crates.active) return rows.value.length === 1 ? 'track in this crate' : 'tracks in this crate';
   if (filters.ordered) return 'tracks in this set';
@@ -311,6 +316,7 @@ watch(
   () => crates.activeId,
   (id) => {
     if (id && filters.seedTrack) filters.clearSeed();
+    filters.setCrateSort(null);
     window.scrollTo({ top: 0 });
   }
 );

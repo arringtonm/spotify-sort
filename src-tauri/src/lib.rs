@@ -388,6 +388,9 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
 
     let view = SubmenuBuilder::new(app, "View")
+        .item(&item("go-back", "Back", Some("CmdOrCtrl+["))?)
+        .item(&item("go-forward", "Forward", Some("CmdOrCtrl+]"))?)
+        .separator()
         .item(&item("all-tracks", "All Tracks", Some("CmdOrCtrl+0"))?)
         .item(&item("browse-crates", "Browse Crates…", Some("CmdOrCtrl+K"))?)
         .separator()
@@ -408,7 +411,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
 
     let mix = SubmenuBuilder::new(app, "Mix")
         .item(&item("mix-playing", "Mix From Playing Track", Some("CmdOrCtrl+E"))?)
-        .item(&item("mix-back", "Back to Previous Track", Some("CmdOrCtrl+["))?)
+        .item(&item("mix-back", "Back to Previous Track", None)?)
         .item(&item("mix-play-seed", "Play Mixing-From Track", Some("CmdOrCtrl+Shift+P"))?)
         .item(&item("discover", "Find New Tracks…", Some("CmdOrCtrl+Shift+F"))?)
         .separator()

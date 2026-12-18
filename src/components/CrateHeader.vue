@@ -197,7 +197,7 @@ const hint = computed(() => {
   if (origin === 'serato') return 'Synced from Serato. Change it in Serato, then import Serato again.';
   if (origin === 'mixtape') return 'Everything here is marked as used. Turn on Repeats → Hide in the filters to keep new mixtapes fresh.';
   if (crates.activeView.isFolder) return 'Shows this crate and everything inside it.';
-  return 'Drag rows to reorder, or use ⋯ → Move up / Move down. Filters apply to All tracks.';
+  return 'Drag rows to reorder, or use ⋯ → Move up / Move down. Sorting by a column changes the view, not the crate.';
 });
 const summary = computed(() => {
   const n = rows.value.length;

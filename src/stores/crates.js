@@ -180,6 +180,13 @@ export const useCratesStore = defineStore('crates', {
         id: newId(),
         name: name.trim().slice(0, MAX_CRATE_NAME),
         trackIds: addIds([], trackIds).list,
+        // Same shape a reload gives it (sanitiseCrates). Without `origin` a new
+        // crate was missing from the chip row and the browser until relaunch.
+        parentId: null,
+        origin: 'user',
+        syncKey: null,
+        archive: false,
+        entries: null,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };

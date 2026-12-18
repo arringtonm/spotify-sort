@@ -183,6 +183,54 @@
       </p>
     </section>
 
+    <!-- Release year: narrows mixing too, e.g. a set from this year's tracks. -->
+    <section
+      v-if="filters.yearBounds.min < filters.yearBounds.max"
+      aria-labelledby="f-year"
+    >
+      <h3
+        id="f-year"
+        class="mb-0.5 text-sm font-semibold"
+      >
+        Year
+      </h3>
+      <div class="flex items-center gap-3">
+        <div class="w-[4.25rem] shrink-0">
+          <TextInput
+            :model-value="years[0]"
+            type="number"
+            inputmode="numeric"
+            :min="filters.yearBounds.min"
+            :max="years[1]"
+            aria-label="From year"
+            class="px-2 text-center tabular"
+            @change="setYear(0, $event.target.value)"
+          />
+        </div>
+        <RangeSlider
+          v-model="years"
+          :min="filters.yearBounds.min"
+          :max="filters.yearBounds.max"
+          :thumb-labels="['From year', 'To year']"
+        />
+        <div class="w-[4.25rem] shrink-0">
+          <TextInput
+            :model-value="years[1]"
+            type="number"
+            inputmode="numeric"
+            :min="years[0]"
+            :max="filters.yearBounds.max"
+            aria-label="To year"
+            class="px-2 text-center tabular"
+            @change="setYear(1, $event.target.value)"
+          />
+        </div>
+      </div>
+      <p class="text-xs leading-5 text-muted">
+        {{ yearHint }}
+      </p>
+    </section>
+
     <section
       v-if="filters.genreOptions.length"
       aria-labelledby="f-genre"
@@ -288,6 +336,31 @@ const energyHint = computed(() => {
   return measured < total
     ? `Measured for ${measured.toLocaleString()} of ${total.toLocaleString()} tracks.`
     : 'Busyness, loudness, tempo and groove.';
+});
+
+/** Full range means "any year", stored as null so tracks without one still show. */
+const years = computed({
+  get: () => filters.yearRange ?? [filters.yearBounds.min, filters.yearBounds.max],
+  set: ([from, to]) => {
+    const { min, max } = filters.yearBounds;
+    filters.yearRange = from <= min && to >= max ? null : [from, to];
+  },
+});
+function setYear(index, raw) {
+  const n = Math.round(Number(raw));
+  const { min, max } = filters.yearBounds;
+  const next = [...years.value];
+  if (Number.isFinite(n) && raw !== '') {
+    next[index] = index === 0 ? Math.min(Math.max(n, min), next[1]) : Math.max(Math.min(n, max), next[0]);
+  }
+  years.value = next;
+}
+const yearHint = computed(() => {
+  const known = filters.yearBounds.known;
+  const total = library.tracks.length;
+  if (known >= total) return 'Release year.';
+  const missing = (total - known).toLocaleString();
+  return `${missing} tracks have no release year${filters.yearActive ? ", so they're hidden" : ''}.`;
 });
 
 const visibleGenres = computed(() =>
