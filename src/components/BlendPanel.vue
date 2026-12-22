@@ -35,15 +35,24 @@
             {{ tempoLine }}
           </p>
         </div>
-        <Button
+        <div
           v-if="blend.status === 'ready' || blend.status === 'playing'"
-          variant="ghost"
-          size="sm"
-          :aria-pressed="whole"
-          @click="whole = !whole"
+          role="radiogroup"
+          aria-label="Waveform view"
+          class="flex shrink-0 rounded-full border border-border p-0.5"
         >
-          {{ whole ? 'Zoom in' : 'Whole tracks' }}
-        </Button>
+          <button
+            v-for="option in [{ whole: true, label: 'Whole tracks' }, { whole: false, label: 'Zoom in' }]"
+            :key="option.label"
+            type="button"
+            role="radio"
+            :aria-checked="whole === option.whole"
+            class="h-7 rounded-full px-3 text-xs whitespace-nowrap text-muted hover:text-text aria-checked:bg-accent-soft aria-checked:text-text pointer-coarse:h-9"
+            @click="whole = option.whole"
+          >
+            {{ option.label }}
+          </button>
+        </div>
         <Button
           variant="ghost"
           size="icon-sm"
@@ -100,6 +109,12 @@
           >
             <span class="shrink-0 text-xs text-muted">{{ deck.verb }}</span>
             <span class="truncate font-semibold">{{ deck.track.title }}</span>
+            <!-- How the beatgrid was placed, so a pair that flams can be traced to a track. -->
+            <span
+              v-if="deck.beats"
+              class="shrink-0 text-[11px] text-subtle"
+              :class="{ 'text-warn': !deck.info.fit.sure }"
+            >{{ deck.beats }}</span>
             <span class="ml-auto shrink-0 font-mono text-xs text-muted tabular">{{ deck.point.label }}</span>
           </p>
           <BlendStrip
@@ -174,7 +189,31 @@
           /> suggested · click a bar to mix there · ⌥-click the first track to play from there
         </p>
 
-        <div class="mt-3 flex items-center gap-2 border-t border-border pt-3">
+        <!-- How one hands over to the other. -->
+        <div
+          role="radiogroup"
+          aria-label="Transition"
+          class="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3"
+        >
+          <span class="mr-1 text-xs text-muted">Transition</span>
+          <button
+            v-for="style in STYLES"
+            :key="style.id"
+            type="button"
+            role="radio"
+            :aria-checked="blend.style === style.id"
+            :title="style.hint"
+            class="h-8 rounded-lg border border-border px-2.5 text-sm text-muted hover:text-text aria-checked:border-accent aria-checked:bg-accent-soft aria-checked:text-text pointer-coarse:h-10"
+            @click="blend.choose({ style: style.id })"
+          >
+            {{ style.label }}
+          </button>
+          <p class="basis-full text-xs text-subtle">
+            {{ currentStyle.hint }}
+          </p>
+        </div>
+
+        <div class="mt-3 flex items-center gap-2">
           <Button
             v-if="blend.status !== 'playing'"
             variant="primary"
@@ -195,6 +234,8 @@
             role="radiogroup"
             aria-label="Blend length"
             class="flex rounded-lg border border-border p-0.5"
+            :class="{ 'opacity-45': fixedLength }"
+            :title="fixedLength ? `${currentStyle.label} has its own length` : null"
           >
             <button
               v-for="bars in blend.barChoices"
@@ -203,6 +244,7 @@
               role="radio"
               :aria-checked="blend.bars === bars"
               :aria-label="`${bars} bars`"
+              :disabled="fixedLength"
               class="h-8 rounded-md px-2.5 text-sm text-muted tabular hover:text-text aria-checked:bg-accent-soft aria-checked:text-text pointer-coarse:h-10"
               @click="blend.choose({ bars })"
             >
@@ -274,7 +316,7 @@ import { computed, ref, watch } from 'vue';
 import { X, Play, Square, ArrowLeftRight, RotateCcw, Sparkles, Shuffle } from '@lucide/vue';
 import Button from './ui/Button.vue';
 import BlendStrip from './BlendStrip.vue';
-import { useBlendStore } from '@/stores/blend.js';
+import { useBlendStore, STYLES } from '@/stores/blend.js';
 import { usePlayerStore } from '@/stores/player.js';
 import { useFiltersStore } from '@/stores/filters.js';
 import { canSeed } from '@/lib/trackInfo.js';
@@ -282,6 +324,10 @@ import { canSeed } from '@/lib/trackInfo.js';
 const blend = useBlendStore();
 const player = usePlayerStore();
 const filters = useFiltersStore();
+
+const currentStyle = computed(() => STYLES.find((s) => s.id === blend.style) ?? STYLES[0]);
+/** Echo out and Cut happen on the bar: the 8/16/32 choice doesn't apply. */
+const fixedLength = computed(() => currentStyle.value.bars != null);
 
 /** Show each whole track, or (default) the half the blend is in, where bars are wide enough to pick. */
 const whole = ref(false);
@@ -309,6 +355,14 @@ function short(point) {
   return { 'Energy drops': 'Drops', 'Energy lifts': 'Lifts', '8-bar boundary': '8 bars' }[point.name] ?? point.name;
 }
 
+/** How a track's beatgrid was placed against its audio, in a few words. */
+function beatsNote(info) {
+  if (!info.fit || info.grid.guessed) return '';
+  const ms = info.fit.shiftMs;
+  const moved = ms ? `${ms > 0 ? '+' : '−'}${Math.abs(ms)} ms` : 'as Serato has them';
+  return info.fit.sure ? `beats ${moved}, checked` : `beats ${moved}, unchecked`;
+}
+
 /** The two rows: the end of the first track, the start of the second. */
 const decks = computed(() => {
   const { a, b } = blend.info;
@@ -327,11 +381,12 @@ const decks = computed(() => {
       track: blend.a,
       info: a,
       point: exit,
+      beats: beatsNote(a),
       // The second half of the track, or more if a mix point is earlier.
       from: whole.value ? 0 : Math.max(0, Math.min(a.duration * 0.5, earliest - barA * 8)),
       to: a.duration,
       blendFrom: exit.seconds,
-      blendTo: exit.seconds + plan.overlap,
+      blendTo: exit.seconds + blend.span,
       points: plan.exits,
       chosen: blend.exitChoice,
       suggested: plan.exitDefault,
@@ -344,10 +399,11 @@ const decks = computed(() => {
       track: blend.b,
       info: b,
       point: entry,
+      beats: beatsNote(b),
       from: 0,
       to: whole.value ? b.duration : Math.min(b.duration, Math.max(b.duration * 0.5, latest + plan.overlap * plan.rate) + barB * 8),
       blendFrom: blend.entrySeconds,
-      blendTo: blend.entrySeconds + plan.overlap * plan.rate,
+      blendTo: blend.entrySeconds + blend.span * plan.rate,
       points: plan.entries,
       chosen: blend.entryChoice,
       suggested: plan.entryDefault,
@@ -368,12 +424,7 @@ const notes = computed(() => {
   const { a, b } = blend.info;
   if (Math.abs(blend.plan.rate - 1) > 0.03) out.push('A big tempo change: the second track’s pitch moves with it, so the keys may rub.');
   if (a.grid.guessed || b.grid.guessed) out.push('No Serato beatgrid on one of these, so line the beats up by ear below.');
-  // The grid could not be confirmed against the audio: say which track, so a flam is no surprise.
-  const unsure = [
-    [blend.a, a],
-    [blend.b, b],
-  ].filter(([, info]) => !info.grid.guessed && info.fit && !info.fit.sure);
-  for (const [track] of unsure) out.push(`Couldn’t confirm the beats of “${track.title}” from its audio; nudge by ear if it flams.`);
+
   if (a.grid.tempoChanges || b.grid.tempoChanges) out.push('One of these changes tempo part-way; the beats may drift.');
   return out;
 });
@@ -381,7 +432,7 @@ const notes = computed(() => {
 const phaseLine = computed(() => {
   if (blend.status !== 'playing') return '';
   if (blend.phase === 'lead') return blend.bTime == null && engineWaits.value ? 'Blend at the mix-out point' : 'First track';
-  if (blend.phase === 'blend') return `Bar ${blend.bar} of ${blend.bars}`;
+  if (blend.phase === 'blend') return fixedLength.value ? currentStyle.value.label : `Bar ${blend.bar} of ${blend.bars}`;
   return 'Second track';
 });
 

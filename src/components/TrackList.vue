@@ -10,7 +10,7 @@
          menu in the toolbar does this job instead. -->
     <div
       role="row"
-      class="sticky top-[calc(var(--header-h)+var(--toolbar-h))] z-10 hidden border-b border-border bg-bg/90 backdrop-blur @2xl:grid"
+      class="sticky top-[calc(var(--header-h)+var(--toolbar-h)+var(--crates-h))] z-10 hidden border-b border-border bg-bg/90 backdrop-blur @2xl:grid"
       :class="gridClass"
     >
       <div

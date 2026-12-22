@@ -53,42 +53,49 @@
     >
       <!-- Toolbar: search is always one tap away; everything else is secondary. -->
       <div
-        class="sticky top-[var(--header-h)] z-20 -mx-3 flex h-[var(--toolbar-h)] items-center gap-1.5 bg-bg/90 sm:gap-2 px-3 backdrop-blur-md sm:-mx-5 sm:px-5 lg:mx-0 lg:px-0"
+        class="sticky top-[var(--header-h)] z-20 -mx-3 bg-bg/90 px-3 backdrop-blur-md sm:-mx-5 sm:px-5 lg:mx-0 lg:px-0"
       >
-        <div class="min-w-0 flex-1">
-          <TextInput
-            v-model="search"
-            :icon="Search"
-            type="search"
-            :placeholder="searchPlaceholder"
-            aria-label="Search tracks"
-            enterkeyhint="search"
-            :disabled="filters.ordered && !crates.active"
-            clearable
-            clear-label="search"
+        <div class="flex h-[var(--toolbar-h)] items-center gap-1.5 sm:gap-2">
+          <div class="min-w-0 flex-1">
+            <TextInput
+              v-model="search"
+              :icon="Search"
+              type="search"
+              :placeholder="searchPlaceholder"
+              aria-label="Search tracks"
+              enterkeyhint="search"
+              :disabled="filters.ordered && !crates.active"
+              clearable
+              clear-label="search"
+            />
+          </div>
+          <Button
+            variant="secondary"
+            class="relative lg:hidden"
+            :disabled="Boolean(crates.active)"
+            :title="crates.active ? 'Filters apply to All tracks' : undefined"
+            :aria-label="`Filters${filters.activeFilterCount ? `, ${filters.activeFilterCount} active` : ''}`"
+            @click="filtersOpen = true"
+          >
+            <SlidersHorizontal />
+            <span class="hidden sm:inline">Filters</span>
+            <span
+              v-if="filters.activeFilterCount"
+              class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-semibold text-accent-fg ring-2 ring-bg tabular"
+            >{{ filters.activeFilterCount }}</span>
+          </Button>
+          <SortMenu :crate="Boolean(crates.active)" />
+          <ExportMenu
+            :rows="rows"
+            :name="crates.active?.name"
           />
+          <KeyLegend />
         </div>
-        <Button
-          variant="secondary"
-          class="relative lg:hidden"
-          :disabled="Boolean(crates.active)"
-          :title="crates.active ? 'Filters apply to All tracks' : undefined"
-          :aria-label="`Filters${filters.activeFilterCount ? `, ${filters.activeFilterCount} active` : ''}`"
-          @click="filtersOpen = true"
-        >
-          <SlidersHorizontal />
-          <span class="hidden sm:inline">Filters</span>
-          <span
-            v-if="filters.activeFilterCount"
-            class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-semibold text-accent-fg ring-2 ring-bg tabular"
-          >{{ filters.activeFilterCount }}</span>
-        </Button>
-        <SortMenu :crate="Boolean(crates.active)" />
-        <ExportMenu
-          :rows="rows"
-          :name="crates.active?.name"
-        />
-        <KeyLegend />
+        <!-- Crates stay on screen with the search, so they're always a drop
+             target however far down the list you are. -->
+        <div class="flex h-[var(--crates-h)] items-start">
+          <CrateBar class="min-w-0 flex-1" />
+        </div>
       </div>
 
       <div class="space-y-4 pt-2 pb-3">
@@ -122,8 +129,6 @@
             </Button>
           </div>
         </div>
-
-        <CrateBar />
 
         <CrateHeader
           v-if="crates.active"

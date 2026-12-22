@@ -6,6 +6,8 @@ import {
   entryPoints,
   exitPoints,
   planBlend,
+  phraseOrigin,
+  anchorBars,
   barEnergies,
   energyChange,
   matchLoudness,
@@ -75,7 +77,26 @@ test('with audio, the second track comes in where its sound starts', () => {
   const entries = entryPoints(grid, [], 192, energy);
   near(entries.points[entries.best].seconds, 32, 1e-6);
   assert.ok(entries.points.every((p) => p.seconds >= 32 - 0.05));
-  assert.ok(entries.points.some((p) => /^Energy lifts/.test(p.label) && Math.abs(p.seconds - 64) < 1e-6));
+  assert.ok(entries.points.some((p) => /^\+16 bars, lifts/.test(p.label) && Math.abs(p.seconds - 64) < 1e-6));
+});
+
+test('phrases are counted from the first cue, not the grid\'s first bar', () => {
+  const grid = { first: 0, bpm: 120 }; // bar 2 s
+  // Cue 1 on bar 2 (2 s): the track's real first downbeat.
+  const cues = [{ index: 0, seconds: 2.01, name: '' }];
+  near(phraseOrigin(grid, cues), 2);
+  const entries = entryPoints(grid, cues, 300);
+  const at = (seconds) => entries.points.find((p) => Math.abs(p.seconds - seconds) < 1e-6);
+  assert.match(at(2).label, /^Cue 1/);
+  assert.match(at(18).label, /^\+8 bars · 0:18$/); // bar 10, not bar 9
+  assert.match(at(34).label, /^\+16 bars/);
+  assert.equal(at(16), undefined);
+  // Mix-out boundaries sit on the same phrases.
+  const exits = exitPoints(grid, cues, 300, 32);
+  assert.ok(exits.points.every((p) => Math.abs((((p.seconds - 2) / 16) % 1)) < 1e-6));
+  // A cue two beats into a bar moves the bar lines onto it.
+  near(anchorBars(grid, [{ index: 0, seconds: 3, name: '' }]).first, 1);
+  assert.equal(anchorBars(grid, cues), grid);
 });
 
 test('a plan needs grids and room, and offers a suggestion on each side', () => {

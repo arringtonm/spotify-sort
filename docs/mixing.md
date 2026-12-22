@@ -106,8 +106,10 @@ mixing from (or the one playing) and blends into that row. Both must be your own
 
 - **Beats and bars come from Serato.** The app reads the beatgrid and cue points Serato
   saved in each file's tags (`src/lib/seratoTags.js`); nothing is written back.
-- **Mix points.** Candidates are the 8-bar boundaries counted from Serato's first beat,
-  plus your cues. The suggestion comes from the audio: the app measures how loud each bar
+- **Mix points.** Candidates are your cues plus the 8-bar boundaries counted from your
+  first cue, which is taken as the track's first real downbeat (so with cue 1 on bar 2 the
+  next ones are bars 10 and 18, shown as “+8 bars”, “+16 bars”). Bar lines are moved onto
+  that cue too if Serato's bar 1 is a beat or two out. With no cue, Serato's first beat. The suggestion comes from the audio: the app measures how loud each bar
   is, overall and in the bass, and how that changes across each boundary (`barEnergies`
   and `energyChange` in `src/lib/blend.js`). The second track comes in where its sound
   starts. The first is left so the blend finishes just before its sound ends, earlier if
@@ -117,8 +119,15 @@ mixing from (or the one playing) and blends into that row. Both must be your own
 - **Tempo.** The second track is played slightly faster or slower to match the first, like
   a turntable's pitch fader, so its pitch moves with it (1% is about a sixth of a semitone).
   It eases back to its own tempo once the first has gone.
-- **The blend** runs 8, 16 or 32 bars: the second track fades up with its bass held back,
-  the basslines swap at the midpoint, and the first fades out.
+- **Transitions.** Five ways to hand over, as buttons:
+  - *Bass swap* (8, 16 or 32 bars): the second track fades up with its bass held back, the
+    basslines swap at the midpoint, and the first fades out.
+  - *Crossfade*: a plain, even crossfade over the whole length.
+  - *Filter*: the first track thins out from the bottom up (a rising high-pass) and is
+    faded at the end, while the second opens up underneath.
+  - *Echo out*: the first track cuts on the bar and its last beat echoes away (a
+    three-quarter-beat delay) over the second, which starts at full level.
+  - *Cut*: straight from one to the other on the bar.
 - **Levels.** The louder track is turned down to match the other, and a limiter on the
   output stops two full tracks from clipping.
 - **The panel** shows each track as its waveform (the half the blend is in, or **Whole
@@ -131,8 +140,11 @@ mixing from (or the one playing) and blends into that row. Both must be your own
   45 ms on many files), and a grid can be slightly out. So each track's grid is slid onto
   the drum hits actually in the audio, 8 bars at a time, and moved only when the checks
   agree (`src/lib/beatAlign.js`). When they don't (no clear beat, or a tempo that wanders)
-  the panel says so and Serato's grid is used as it is. The playhead allows for the
-  output's latency.
+  the track gets what its kind of file usually needs instead (`src/lib/decodeOffset.js`):
+  MP3s with an "Info" header start about 45 ms early here, other MP3s and M4As don't, and
+  those figures are re-measured from every track that can be confirmed. Beside each title
+  the panel says how the beats were placed ("beats −45 ms, checked" or "unchecked"), so a
+  pair that flams can be traced to a track. The playhead allows for the output's latency.
 - **By hand.** Option-click the first track's waveform to play it from there, then press a **Drop in
   now** button on the beat: the second track starts that instant from that mix point (both
   tracks are already in memory) and the blend runs from there. It comes in audible, not

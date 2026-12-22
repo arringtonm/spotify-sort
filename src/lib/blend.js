@@ -4,8 +4,8 @@
  *
  * Positions come from a beatgrid ({ first, bpm }: the time of a bar's first
  * beat, and the tempo) and cue points. Dance music changes in 8-bar blocks, so
- * candidates are the 8-bar boundaries counted from the grid's first beat, plus
- * the cues. Which candidate is suggested comes from listening: the energy of
+ * candidates are the 8-bar boundaries counted from the first cue (the first real
+ * downbeat; failing that, the grid's first beat), plus the cues. Which candidate is suggested comes from listening: the energy of
  * every bar, and how it changes across each boundary (a blend should start
  * where A thins out, and B should come in where it begins something).
  */
@@ -134,14 +134,44 @@ export function energyChange(energy, seconds) {
   return 0.6 * step(energy.bass, floor * 0.5) + 0.4 * step(energy.total, floor);
 }
 
-/** 8-bar boundaries between two times, counted from the grid's first beat. */
-function phraseBoundaries(grid, from, to) {
+/**
+ * Where a track's phrases are counted from: its first cue, on the beat. A DJ
+ * puts cue 1 on the first real downbeat, which is often not where the grid
+ * starts (a pickup, a bar of noise, an intro that begins on bar 2), and every
+ * 8-bar block after it follows from there. With no cue, the grid's first beat.
+ */
+export function phraseOrigin(grid, cues) {
+  if (!cues.length) return grid.first;
+  return Math.max(0, snapToBeat(Math.min(...cues.map((c) => c.seconds)), grid));
+}
+
+/**
+ * Move a grid by whole beats so its bar lines pass through the first cue: if
+ * that cue is the downbeat, a grid whose bar 1 is a beat or two out is wrong
+ * about every bar.
+ */
+export function anchorBars(grid, cues) {
+  if (!cues.length || grid.guessed) return grid;
+  const beat = 60 / grid.bpm;
+  const beats = Math.round((phraseOrigin(grid, cues) - grid.first) / beat);
+  const off = ((beats % 4) + 4) % 4;
+  return off ? { ...grid, first: grid.first + off * beat } : grid;
+}
+
+/** 8-bar boundaries between two times, counted from `origin`. */
+function phraseBoundaries(grid, from, to, origin = grid.first) {
   const phrase = barSeconds(grid.bpm) * PHRASE_BARS;
   const out = [];
-  for (let k = Math.ceil((from - grid.first) / phrase - 1e-6); grid.first + k * phrase <= to + 1e-6; k += 1) {
-    out.push(grid.first + k * phrase);
+  for (let k = Math.ceil((from - origin) / phrase - 1e-6); origin + k * phrase <= to + 1e-6; k += 1) {
+    out.push(origin + k * phrase);
   }
   return out;
+}
+
+/** "+8 bars", "−16 bars": how far a point is from the phrase origin. */
+function barsFrom(origin, seconds, grid) {
+  const bars = Math.round((seconds - origin) / barSeconds(grid.bpm));
+  return `${bars < 0 ? '−' : '+'}${Math.abs(bars)} bars`;
 }
 
 /** Candidates at boundaries and cues; a cue on a boundary is one candidate. */
@@ -185,7 +215,8 @@ export function entryPoints(grid, cues, duration, energy = null) {
   const start = energy ? energy.start : firstBar(grid);
   const half = duration * 0.5;
   const fits = (seconds) => seconds >= start - 0.05 && seconds <= half;
-  const points = candidates(phraseBoundaries(grid, start, half), cues, grid, fits);
+  const origin = phraseOrigin(grid, cues);
+  const points = candidates(phraseBoundaries(grid, start, half, origin), cues, grid, fits);
   // Where the sound begins, if that is not on a boundary (a pickup, or a short intro).
   if (!points.some((p) => Math.abs(p.seconds - start) < 0.05)) points.push({ seconds: start, kind: 'start', cue: null });
   for (const p of points) {
@@ -194,7 +225,8 @@ export function entryPoints(grid, cues, duration, energy = null) {
     p.score = clamp(rise / 12, -0.5, 1) + 0.8 * (1 - (p.seconds - start) / Math.max(1, half - start)) + (p.cue ? 0.3 : 0);
     if (p.cue) p.label = cueLabel(p.cue);
     else if (p.kind === 'start' || Math.abs(p.seconds - start) < 0.05) p.label = 'Start';
-    else p.label = rise >= 3 ? 'Energy lifts' : '8-bar boundary';
+    // Counted from the first cue (or, with none, where the sound starts): the next phrases along.
+    else p.label = `${barsFrom(cues.length ? origin : start, p.seconds, grid)}${rise >= 3 ? ', lifts' : ''}`;
   }
   return offer(points);
 }
@@ -212,9 +244,10 @@ export function exitPoints(grid, cues, duration, overlapSeconds, energy = null) 
   const latest = end - overlapSeconds + (energy ? energy.bar * 0.5 : 0);
   let earliest = duration * 0.5;
   // A short track, or a long blend: anywhere it fits.
-  if (!phraseBoundaries(grid, earliest, latest).length) earliest = 0;
+  const origin = phraseOrigin(grid, cues);
+  if (!phraseBoundaries(grid, earliest, latest, origin).length) earliest = 0;
   const fits = (seconds) => seconds >= earliest && seconds <= latest;
-  const points = candidates(phraseBoundaries(grid, earliest, latest), cues, grid, fits);
+  const points = candidates(phraseBoundaries(grid, earliest, latest, origin), cues, grid, fits);
   for (const p of points) {
     const drop = energy ? -energyChange(energy, p.seconds) : 0;
     // Losing the end of the track costs more than a tidy drop gains: a mid-track
@@ -223,7 +256,7 @@ export function exitPoints(grid, cues, duration, overlapSeconds, energy = null) 
     // A coming back up part-way through would land on top of B.
     const returns =
       energy &&
-      phraseBoundaries(grid, p.seconds + 1, p.seconds + overlapSeconds - 1).some((t) => energyChange(energy, t) > 4);
+      phraseBoundaries(grid, p.seconds + 1, p.seconds + overlapSeconds - 1, origin).some((t) => energyChange(energy, t) > 4);
     p.score = 0.6 * clamp(drop / 12, -0.5, 1) + (1 - clamp(unused, 0, 1)) + (p.cue ? 0.3 : 0) - (returns ? 0.5 : 0);
     if (p.cue) p.label = cueLabel(p.cue);
     else p.label = drop >= 3 ? 'Energy drops' : '8-bar boundary';

@@ -1,9 +1,10 @@
 import { defineStore } from 'pinia';
 import { markRaw } from 'vue';
 import { readSeratoTags } from '../lib/seratoTags.js';
-import { planBlend, barEnergies, matchLoudness, barSeconds, BAR_CHOICES } from '../lib/blend.js';
+import { planBlend, barEnergies, matchLoudness, anchorBars, barSeconds, BAR_CHOICES } from '../lib/blend.js';
 import { onsetEnvelope, fitGrid } from '../lib/beatAlign.js';
 import { computeWaveform } from '../lib/waveform.js';
+import { fileKind, expectedOffset, withMeasurement } from '../lib/decodeOffset.js';
 
 /**
  * "Try the blend": play the end of one track into the start of another, beats
@@ -27,6 +28,17 @@ const GLIDE = 8;
 /** Scheduling head start, so nothing is asked to happen in the past. */
 const AHEAD = 0.12;
 const BASS_CUT = -24;
+/** A high-pass this low passes everything: the sweep filter at rest. */
+const SWEEP_OPEN = 10;
+
+/** The ways one track can hand over to the next. `bars` fixes the length where the choice of 8/16/32 doesn't apply. */
+export const STYLES = [
+  { id: 'swap', label: 'Bass swap', hint: 'Second track fades up without its bass, the basslines swap half-way, the first fades out.' },
+  { id: 'fade', label: 'Crossfade', hint: 'A plain, even crossfade over the whole length.' },
+  { id: 'filter', label: 'Filter', hint: 'The first track thins out from the bottom up as the second comes in underneath.' },
+  { id: 'echo', label: 'Echo out', bars: 2, hint: 'The first track cuts on the bar and its last beat echoes away over the second.' },
+  { id: 'cut', label: 'Cut', bars: 0, hint: 'Straight from one to the other on the bar.' },
+];
 /** Fade at the edges of a source that starts or stops mid-track. */
 const EDGE = 0.012;
 
@@ -50,9 +62,7 @@ function stopSources() {
       deck.source.disconnect();
       deck.source = null;
     }
-    const now = engine.context.currentTime;
-    deck.gain.gain.cancelScheduledValues(now);
-    deck.shelf.gain.cancelScheduledValues(now);
+    plain(deck, engine.context.currentTime);
   }
   engine.live = null;
 }
@@ -85,15 +95,39 @@ function makeOutput(context) {
   return master;
 }
 
-/** source → shelf (bass swap) → gain (fades) → trim (loudness match) → output */
+/**
+ * source → shelf (bass swap) → sweep (filter transitions) → gain (fades) → trim (loudness match) → output
+ *                                    └→ send → echo ⟲ feedback ─────────────┘
+ * The echo is fed from before the fader, so it rings on after the track is cut.
+ */
 function makeDeck(context, buffer, output) {
   const shelf = context.createBiquadFilter();
   shelf.type = 'lowshelf';
   shelf.frequency.value = 220;
+  const sweep = context.createBiquadFilter();
+  sweep.type = 'highpass';
+  sweep.frequency.value = SWEEP_OPEN;
+  sweep.Q.value = 0.9;
   const gain = context.createGain();
   const trim = context.createGain();
-  shelf.connect(gain).connect(trim).connect(output);
-  return { buffer, shelf, gain, trim, source: null, edge: null, track: null, tags: null };
+  shelf.connect(sweep).connect(gain).connect(trim).connect(output);
+  const send = context.createGain();
+  send.gain.value = 0;
+  const echo = context.createDelay(2);
+  const feedback = context.createGain();
+  feedback.gain.value = 0.55;
+  sweep.connect(send).connect(echo).connect(trim);
+  echo.connect(feedback).connect(echo);
+  return { buffer, shelf, sweep, gain, trim, send, echo, source: null, edge: null, track: null, tags: null };
+}
+
+/** Clear a deck's scheduled moves from `now` on and put it back to plain: full level, no filtering, no echo feed. */
+function plain(deck, now, level = 1) {
+  for (const param of [deck.gain.gain, deck.shelf.gain, deck.sweep.frequency, deck.send.gain]) param.cancelScheduledValues(now);
+  deck.gain.gain.setValueAtTime(level, now);
+  deck.shelf.gain.setValueAtTime(0, now);
+  deck.sweep.frequency.setValueAtTime(SWEEP_OPEN, now);
+  deck.send.gain.setValueAtTime(0, now);
 }
 
 /** Each source has its own short fade in, so starting mid-track doesn't click. */
@@ -130,6 +164,23 @@ function positionAt({ time, offset, rate, glideAt }, at) {
   return offset + Math.max(0, before) * rate + easing * mean + after;
 }
 
+/** Confirmed decoder offsets by kind of file, remembered between sessions. */
+const MEASURED_KEY = 'spotify-sort.decode-offsets';
+function measuredOffsets() {
+  try {
+    return JSON.parse(localStorage.getItem(MEASURED_KEY)) ?? {};
+  } catch {
+    return {};
+  }
+}
+function rememberOffset(kind, offset) {
+  try {
+    localStorage.setItem(MEASURED_KEY, JSON.stringify(withMeasurement(measuredOffsets(), kind, offset)));
+  } catch {
+    // Storage full or unavailable: the starting values still apply.
+  }
+}
+
 function describe(track, tags, buffer, opening) {
   // No Serato grid: assume the track starts on a beat, and say so.
   let grid = tags.grid ?? (track.tempo ? { first: 0, bpm: track.tempo, guessed: true } : null);
@@ -141,13 +192,27 @@ function describe(track, tags, buffer, opening) {
   // Serato's grid is checked against the audio as this decoder delivers it.
   let fit = null;
   if (grid) {
+    const serato = grid;
     const envelope = onsetEnvelope(channels, buffer.sampleRate);
     // The whole track gives the most evidence. If its checks disagree (a tempo
     // that wanders), the part the blend uses may still agree with itself.
     fit = fitGrid(envelope, grid, 0, duration);
     if (!fit.sure) fit = opening ? fitGrid(envelope, grid, 0, duration * 0.5) : fitGrid(envelope, grid, duration * 0.5, duration);
     grid = fit.grid;
+    if (fit.sure) {
+      // Only a slide teaches anything about the decoder; a tempo fix is the track's own.
+      if (!serato.guessed && grid.bpm === serato.bpm) rememberOffset(tags.kind, fit.shift);
+    } else if (!serato.guessed) {
+      // The beats couldn't be confirmed: apply what this kind of file usually
+      // needs, so it isn't left out of step with a track that was corrected.
+      grid = { ...grid, first: grid.first + expectedOffset(tags.kind, measuredOffsets()) };
+    }
+    fit = { ...fit, shift: grid.first - serato.first };
   }
+  // Cues were placed on Serato's timeline: they move with the grid. Then the
+  // bar lines are put through the first cue, the likeliest true downbeat.
+  const cues = fit && !grid.guessed ? tags.cues.map((c) => ({ ...c, seconds: Math.max(0, c.seconds + fit.shift) })) : tags.cues;
+  if (grid) grid = anchorBars(grid, cues);
 
   const mono = new Float32Array(channels[0].length);
   const right = channels[1] ?? channels[0];
@@ -156,7 +221,7 @@ function describe(track, tags, buffer, opening) {
   // Large arrays: kept out of Vue's reactivity.
   return markRaw({
     grid,
-    cues: tags.cues,
+    cues,
     duration,
     energy: grid ? barEnergies(channels, buffer.sampleRate, grid) : null,
     waveform: computeWaveform(mono, buffer.sampleRate, { binsPerSecond: 100 }),
@@ -190,6 +255,8 @@ export const useBlendStore = defineStore('blend', {
     error: '',
     info: null,
     bars: 16,
+    /** The kind of transition: an id from STYLES. */
+    style: 'swap',
     /** Chosen mix points; null means the suggested one. */
     exitIndex: null,
     entryIndex: null,
@@ -235,6 +302,15 @@ export const useBlendStore = defineStore('blend', {
       if (!state.info?.a.grid || !state.info?.b.grid) return BAR_CHOICES;
       return BAR_CHOICES.filter((bars) => !planBlend(state.info.a, state.info.b, bars).error);
     },
+    /** How long the transition lasts, in bars of A and in seconds: the chosen length, unless the style fixes it. */
+    spanBars(state) {
+      return STYLES.find((s) => s.id === state.style)?.bars ?? state.bars;
+    },
+    span(state) {
+      if (!state.info?.a.grid) return 0;
+      // A cut still needs a moment to happen in.
+      return Math.max(0.05, barSeconds(state.info.a.grid.bpm) * this.spanBars);
+    },
     /** Where in B the blend's first moment falls, with the shifts applied. */
     entrySeconds(state) {
       if (!this.entry) return 0;
@@ -259,7 +335,10 @@ export const useBlendStore = defineStore('blend', {
         const { readAudioFile } = await import('../services/localLibraries.js');
         const [bytesA, bytesB] = await Promise.all([readAudioFile(a.serato.path), readAudioFile(b.serato.path)]);
         if (mine !== generation) return;
-        const tags = [readSeratoTags(copyOf(bytesA)), readSeratoTags(copyOf(bytesB))];
+        const tags = [
+          { ...readSeratoTags(copyOf(bytesA)), kind: fileKind(bytesA, a.serato.path) },
+          { ...readSeratoTags(copyOf(bytesB)), kind: fileKind(bytesB, b.serato.path) },
+        ];
         context = new (window.AudioContext || window.webkitAudioContext)();
         const [bufferA, bufferB] = await Promise.all([
           context.decodeAudioData(copyOf(bytesA)),
@@ -323,7 +402,7 @@ export const useBlendStore = defineStore('blend', {
         const { readAudioFile } = await import('../services/localLibraries.js');
         const bytes = await readAudioFile(next.serato.path);
         if (mine !== generation) return;
-        const tags = readSeratoTags(copyOf(bytes));
+        const tags = { ...readSeratoTags(copyOf(bytes)), kind: fileKind(bytes, next.serato.path) };
         const buffer = await engine.context.decodeAudioData(copyOf(bytes));
         if (mine !== generation) return;
 
@@ -345,7 +424,9 @@ export const useBlendStore = defineStore('blend', {
         }
         // From `steady` on the track runs at its own tempo; where is it then?
         const steady = Math.max(context.currentTime, anchor.glideAt + GLIDE);
-        const { rate, overlap, bars } = this.plan;
+        const { rate } = this.plan;
+      const overlap = this.span;
+      const bars = this.spanBars;
         engine.live = {
           rate,
           overlap,
@@ -384,13 +465,8 @@ export const useBlendStore = defineStore('blend', {
       const { context, a, b, live } = engine;
       const now = context.currentTime;
       this.stopB(now + EDGE);
-      for (const deck of [a, b]) {
-        deck.gain.gain.cancelScheduledValues(now);
-        deck.shelf.gain.cancelScheduledValues(now);
-      }
-      a.gain.gain.setValueAtTime(1, now);
-      a.shelf.gain.setValueAtTime(0, now);
-      b.gain.gain.setValueAtTime(0, now);
+      plain(a, now);
+      plain(b, now, 0);
       // A stop can't be unscheduled, only moved: move it past the end of the track.
       a.source?.stop(now + a.buffer.duration + 60);
       Object.assign(live, { blendStart: Infinity, blendEnd: Infinity, bAnchor: null });
@@ -408,7 +484,7 @@ export const useBlendStore = defineStore('blend', {
       if (playing && engine.live.carried && this.phase === 'lead') {
         Object.assign(this, patch);
         if (patch.bars) this.exitIndex = null;
-        Object.assign(engine.live, { overlap: this.plan.overlap, bars: this.plan.bars });
+        Object.assign(engine.live, { overlap: this.span, bars: this.spanBars });
         this.scheduleAtExit();
         return;
       }
@@ -494,25 +570,72 @@ export const useBlendStore = defineStore('blend', {
       const { context, a, b, live } = engine;
       const { overlap } = live;
       const now = context.currentTime;
+      const end = blendStart + overlap;
       const middle = blendStart + overlap / 2;
-      Object.assign(live, { blendStart, blendEnd: blendStart + overlap });
-      for (const deck of [a, b]) {
-        deck.gain.gain.cancelScheduledValues(now);
-        deck.shelf.gain.cancelScheduledValues(now);
+      const beat = 60 / this.info.a.grid.bpm;
+      Object.assign(live, { blendStart, blendEnd: end });
+      plain(a, now);
+      plain(b, now, 0);
+      const rise = manual ? FADE_IN_HEARD : FADE_IN;
+      if (manual) b.gain.gain.setValueAtTime(rise[0], now);
+      /** The basslines change hands around the midpoint, over a beat or so. */
+      const swapBass = () => {
+        a.shelf.gain.setValueAtTime(0, blendStart + overlap * 0.47);
+        a.shelf.gain.linearRampToValueAtTime(BASS_CUT, blendStart + overlap * 0.53);
+        b.shelf.gain.setValueAtTime(BASS_CUT, now);
+        b.shelf.gain.setValueAtTime(BASS_CUT, blendStart + overlap * 0.47);
+        b.shelf.gain.linearRampToValueAtTime(0, blendStart + overlap * 0.53);
+      };
+      /** B straight in at full level at `when`. */
+      const bIn = (when) => {
+        b.gain.gain.setValueAtTime(0, Math.max(now, when - EDGE));
+        b.gain.gain.linearRampToValueAtTime(1, when);
+      };
+      /** A straight out at `when`. */
+      const aOut = (when) => {
+        a.gain.gain.setValueAtTime(1, Math.max(now, when - EDGE));
+        a.gain.gain.linearRampToValueAtTime(0, when);
+      };
+
+      switch (this.style) {
+        case 'fade':
+          a.gain.gain.setValueCurveAtTime(FADE_OUT, blendStart, overlap);
+          b.gain.gain.setValueCurveAtTime(rise, blendStart, overlap);
+          break;
+        case 'filter':
+          // A loses its low end first, then its body, and is faded over the last quarter.
+          a.sweep.frequency.setValueAtTime(20, blendStart);
+          a.sweep.frequency.exponentialRampToValueAtTime(5000, end);
+          a.gain.gain.setValueCurveAtTime(FADE_OUT, blendStart + overlap * 0.75, overlap * 0.25);
+          // B opens up from the top down: its bass arrives as A's leaves.
+          b.gain.gain.setValueCurveAtTime(rise, blendStart, overlap / 2);
+          b.sweep.frequency.setValueAtTime(600, now);
+          b.sweep.frequency.setValueAtTime(600, blendStart);
+          b.sweep.frequency.exponentialRampToValueAtTime(SWEEP_OPEN, middle);
+          break;
+        case 'echo': {
+          // By hand, A gets one more beat so there is something to echo.
+          const cut = manual ? blendStart + beat : blendStart;
+          a.echo.delayTime.setValueAtTime(beat * 0.75, now);
+          a.send.gain.setValueAtTime(0, Math.max(now, cut - beat - EDGE));
+          a.send.gain.linearRampToValueAtTime(1, Math.max(now + EDGE, cut - beat));
+          a.send.gain.setValueAtTime(1, cut);
+          a.send.gain.linearRampToValueAtTime(0, cut + EDGE);
+          aOut(cut);
+          bIn(blendStart);
+          break;
+        }
+        case 'cut':
+          aOut(blendStart);
+          bIn(blendStart);
+          break;
+        default:
+          // Bass swap. A: full until the midpoint, then out. B: up over the first half.
+          a.gain.gain.setValueCurveAtTime(FADE_OUT, middle, overlap / 2);
+          b.gain.gain.setValueCurveAtTime(rise, blendStart, overlap / 2);
+          swapBass();
       }
-      // A: full until the midpoint, then out; its bass goes at the swap.
-      a.gain.gain.setValueAtTime(1, now);
-      a.gain.gain.setValueCurveAtTime(FADE_OUT, middle, overlap / 2);
-      a.shelf.gain.setValueAtTime(0, now);
-      a.shelf.gain.setValueAtTime(0, blendStart + overlap * 0.47);
-      a.shelf.gain.linearRampToValueAtTime(BASS_CUT, blendStart + overlap * 0.53);
-      // B: up over the first half with its bass held back, then the bass comes in.
-      b.gain.gain.setValueAtTime(manual ? FADE_IN_HEARD[0] : 0, now);
-      b.gain.gain.setValueCurveAtTime(manual ? FADE_IN_HEARD : FADE_IN, blendStart, overlap / 2);
-      b.shelf.gain.setValueAtTime(BASS_CUT, now);
-      b.shelf.gain.setValueAtTime(BASS_CUT, blendStart + overlap * 0.47);
-      b.shelf.gain.linearRampToValueAtTime(0, blendStart + overlap * 0.53);
-      a.source?.stop(live.blendEnd + 0.05);
+      a.source?.stop(end + 0.05);
       this.startB(blendStart);
     },
 
@@ -527,7 +650,9 @@ export const useBlendStore = defineStore('blend', {
       if (!engine || !this.exit || !this.entry) return;
       this.halt();
       const { context, a, b } = engine;
-      const { rate, overlap, bars } = this.plan;
+      const { rate } = this.plan;
+      const overlap = this.span;
+      const bars = this.spanBars;
       await context.resume().catch(() => {});
 
       const exit = this.exit.seconds;
@@ -536,8 +661,7 @@ export const useBlendStore = defineStore('blend', {
       const start = context.currentTime + AHEAD;
       engine.live = { rate, overlap, bars, aFrom, aStart: start, blendStart: Infinity, blendEnd: Infinity, bAnchor: null };
 
-      a.gain.gain.setValueAtTime(1, context.currentTime);
-      a.shelf.gain.setValueAtTime(0, context.currentTime);
+      plain(a, context.currentTime);
       b.gain.gain.setValueAtTime(0, context.currentTime);
       const source = startSource(a, start, aFrom);
       // The first track ran out with nothing coming in.
@@ -586,10 +710,7 @@ export const useBlendStore = defineStore('blend', {
       this.stopB(now + EDGE);
       Object.assign(this, { entryIndex: index, entryAt: null, shiftBeats: 0, fineMs: 0 });
       if (alone) {
-        b.gain.gain.cancelScheduledValues(now);
-        b.gain.gain.setValueAtTime(1, now);
-        b.shelf.gain.cancelScheduledValues(now);
-        b.shelf.gain.setValueAtTime(0, now);
+        plain(b, now);
         this.startBAt(now, this.entrySeconds);
       } else {
         this.scheduleBlend(now, true);
@@ -600,7 +721,7 @@ export const useBlendStore = defineStore('blend', {
     startBAt(when, offset) {
       const { b } = engine;
       const source = startSource(b, when, offset, 1);
-      engine.live.bAnchor = { time: when, offset, rate: 1, glideAt: when - GLIDE };
+      engine.live.bAnchor = { time: when, offset, rate: 1, glideAt: when };
       source.onended = () => b.source === source && this.halt();
     },
 

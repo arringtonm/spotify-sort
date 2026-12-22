@@ -167,6 +167,7 @@
 :root {
   --header-h: calc(3.5rem + env(safe-area-inset-top));
   --toolbar-h: 4rem;
+  --crates-h: 3rem;
   --player-h: 0px;
 }
 @media (min-width: 640px) {

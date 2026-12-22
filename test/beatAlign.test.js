@@ -57,3 +57,28 @@ test('leaves the grid alone when there is no beat to find', () => {
   assert.equal(fit.sure, false);
   assert.equal(fit.grid, grid);
 });
+
+test('the usual offset for a kind of file: a starting value, then what was measured', async () => {
+  const { fileKind, expectedOffset, withMeasurement } = await import('../src/lib/decodeOffset.js');
+  const frame = (text) => {
+    const bytes = new Uint8Array(600);
+    bytes.set([0xff, 0xfb, 0x90, 0x00], 0);
+    bytes.set([...text].map((c) => c.charCodeAt(0)), 36);
+    return bytes;
+  };
+  assert.equal(fileKind(frame('Info'), '/a/b.mp3'), 'mp3-info');
+  assert.equal(fileKind(frame('Xing'), '/a/b.MP3'), 'mp3-xing');
+  assert.equal(fileKind(frame(''), '/a/b.mp3'), 'mp3-plain');
+  assert.equal(fileKind(frame('Info'), '/a/b.m4a'), 'm4a');
+
+  assert.equal(expectedOffset('mp3-info'), -0.045);
+  assert.equal(expectedOffset('m4a'), 0);
+  let measured = {};
+  for (const v of [-0.02, -0.021, -0.019]) measured = withMeasurement(measured, 'mp3-info', v);
+  assert.equal(expectedOffset('mp3-info', measured), -0.045); // not enough yet
+  measured = withMeasurement(measured, 'mp3-info', -0.02);
+  assert.equal(expectedOffset('mp3-info', measured), -0.02);
+  // Measurements that scatter are not a usual offset.
+  const scattered = { m4a: [0.05, -0.04, 0.0, 0.03, -0.06] };
+  assert.equal(expectedOffset('m4a', scattered), 0);
+});

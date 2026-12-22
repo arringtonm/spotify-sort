@@ -117,7 +117,7 @@ export function phaseOffset(envelope, grid, from, to) {
   return {
     offset: ((best + fine) / steps - 0.5) * 2 * reach,
     // A peak at the very edge of the search is the slope of something further out.
-    strength: best === 0 || best === steps || spread === 0 ? 0 : (scores[best] - mean) / Math.sqrt(spread),
+    strength: best < 2 || best > steps - 2 || spread === 0 ? 0 : (scores[best] - mean) / Math.sqrt(spread),
   };
 }
 
