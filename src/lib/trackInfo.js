@@ -31,13 +31,17 @@ export function canSeed(track) {
 }
 
 /**
- * How likely an estimated key is to be exactly right, from the analyser's key
- * strength. Calibrated against 102 tracks with known keys (see README):
+ * How likely an estimated key is to be exactly right, measured on 151
+ * expert-labelled tracks (see docs/analysis.md). For a Keysh key the stored
+ * strength is its probability for the chosen key:
  *
- *   strength >= 0.90   64% exact
- *   0.80 - 0.90        34%
- *   0.70 - 0.80        23%
- *   below 0.70         ~15% (extrapolated; too few samples to measure)
+ *   0.70 or more   80% exact
+ *   0.50 - 0.70    50%
+ *   below 0.50     35%
+ *
+ * A key from the older analyser (no `keyModel`, or 'essentia') carries
+ * Essentia's strength instead: 64% at 0.90 or more, 34% at 0.80, 23% at 0.70,
+ * about 15% below.
  *
  * Returns null for keys that aren't estimates (DJ software, Spotify, your own
  * corrections), and { percent: null } for estimates with no stored strength.
@@ -46,7 +50,10 @@ export function keyConfidence(track) {
   if (!track || track.keySource !== 'analysis' || trackPitchClass(track) == null) return null;
   const s = track.keyStrength;
   if (s == null) return { percent: null, strength: null };
-  const percent = s >= 0.9 ? 64 : s >= 0.8 ? 34 : s >= 0.7 ? 23 : 15;
+  const percent =
+    track.keyModel === 'keysh'
+      ? (s >= 0.7 ? 80 : s >= 0.5 ? 50 : 35)
+      : (s >= 0.9 ? 64 : s >= 0.8 ? 34 : s >= 0.7 ? 23 : 15);
   return { percent, strength: s };
 }
 
@@ -72,6 +79,21 @@ export function formatTempo(tempo) {
 export function keyName(track) {
   if (!track?.key) return '';
   return `${track.key} ${track.mode === 'maj' ? 'major' : 'minor'}`;
+}
+
+/** The first plausible year in a date, tag or number ("2026-03-14", "2026", 2026). */
+export function parseYear(value) {
+  if (value == null) return null;
+  const match = String(value).match(/\b(19|20)\d{2}\b/);
+  return match ? Number(match[0]) : null;
+}
+
+/**
+ * Release year: from the import (Spotify's album date, a DJ library's year
+ * field), else the year tag Serato read from your file.
+ */
+export function trackYear(track) {
+  return parseYear(track?.year) ?? parseYear(track?.serato?.year);
 }
 
 /** Spotify-backed tracks link out; DJ-library and Deezer-only tracks do not. */

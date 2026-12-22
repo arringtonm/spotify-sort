@@ -641,6 +641,24 @@ export const useLibraryStore = defineStore('library', {
       });
     },
 
+    /**
+     * Tracks whose key was estimated by the analyser Keysh replaced. Keys from
+     * DJ software, Spotify or your own corrections are never in here.
+     */
+    keyBacklog() {
+      return this.raw.filter((t) => t.keySource === 'analysis' && !t.keyModel && t.analysisState === 'done');
+    },
+
+    /** Work the keys out again with Keysh, then carry on with anything pending. */
+    recheckKeys() {
+      return this.withBusy(async () => {
+        const backlog = this.keyBacklog();
+        await patchTracks(backlog.map((t) => ({ id: t.id, patch: { analysisState: PENDING, attempts: 0 } })));
+        this.raw = await getAllTracks();
+        await this.analyse(selectPending(this.raw));
+      });
+    },
+
     /** Tracks with no cover that haven't already been looked up without luck. */
     artworkBacklog() {
       return this.raw.filter((t) => !t.artwork && !t.artworkChecked && t.title && t.title !== 'Unknown');
@@ -1002,6 +1020,7 @@ export const useLibraryStore = defineStore('library', {
               keySource: 'analysis',
               keyConfident: Boolean(analysis.keyConfident),
               keyStrength: analysis.keyStrength ?? null,
+              keyModel: analysis.keyModel ?? null,
               source: 'file',
               analysisState: 'done',
             });

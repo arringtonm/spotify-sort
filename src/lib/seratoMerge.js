@@ -70,6 +70,7 @@ export function seratoPatch(existing, st, own = false) {
       keySource: 'serato',
       keyConfident: true,
       keyStrength: null,
+      keyModel: null,
     });
   }
   const tempo = patch.tempo ?? existing.tempo;
@@ -82,7 +83,7 @@ export function seratoPatch(existing, st, own = false) {
 }
 
 const TEMPO_FIELDS = ['tempo', 'tempoSource', 'tempoConfidence'];
-const KEY_FIELDS = ['key', 'pitchClass', 'mode', 'keySource', 'keyStrength', 'keyConfident'];
+const KEY_FIELDS = ['key', 'pitchClass', 'mode', 'keySource', 'keyStrength', 'keyConfident', 'keyModel'];
 
 /**
  * Find Serato-only tracks that are the same song as a track from somewhere

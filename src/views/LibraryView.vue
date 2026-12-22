@@ -53,42 +53,49 @@
     >
       <!-- Toolbar: search is always one tap away; everything else is secondary. -->
       <div
-        class="sticky top-[var(--header-h)] z-20 -mx-3 flex h-[var(--toolbar-h)] items-center gap-1.5 bg-bg/90 sm:gap-2 px-3 backdrop-blur-md sm:-mx-5 sm:px-5 lg:mx-0 lg:px-0"
+        class="sticky top-[var(--header-h)] z-20 -mx-3 bg-bg/90 px-3 backdrop-blur-md sm:-mx-5 sm:px-5 lg:mx-0 lg:px-0"
       >
-        <div class="min-w-0 flex-1">
-          <TextInput
-            v-model="search"
-            :icon="Search"
-            type="search"
-            :placeholder="searchPlaceholder"
-            aria-label="Search tracks"
-            enterkeyhint="search"
-            :disabled="filters.ordered && !crates.active"
-            clearable
-            clear-label="search"
+        <div class="flex h-[var(--toolbar-h)] items-center gap-1.5 sm:gap-2">
+          <div class="min-w-0 flex-1">
+            <TextInput
+              v-model="search"
+              :icon="Search"
+              type="search"
+              :placeholder="searchPlaceholder"
+              aria-label="Search tracks"
+              enterkeyhint="search"
+              :disabled="filters.ordered && !crates.active"
+              clearable
+              clear-label="search"
+            />
+          </div>
+          <Button
+            variant="secondary"
+            class="relative lg:hidden"
+            :disabled="Boolean(crates.active)"
+            :title="crates.active ? 'Filters apply to All tracks' : undefined"
+            :aria-label="`Filters${filters.activeFilterCount ? `, ${filters.activeFilterCount} active` : ''}`"
+            @click="filtersOpen = true"
+          >
+            <SlidersHorizontal />
+            <span class="hidden sm:inline">Filters</span>
+            <span
+              v-if="filters.activeFilterCount"
+              class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-semibold text-accent-fg ring-2 ring-bg tabular"
+            >{{ filters.activeFilterCount }}</span>
+          </Button>
+          <SortMenu :crate="Boolean(crates.active)" />
+          <ExportMenu
+            :rows="rows"
+            :name="crates.active?.name"
           />
+          <KeyLegend />
         </div>
-        <Button
-          variant="secondary"
-          class="relative lg:hidden"
-          :disabled="Boolean(crates.active)"
-          :title="crates.active ? 'Filters apply to All tracks' : undefined"
-          :aria-label="`Filters${filters.activeFilterCount ? `, ${filters.activeFilterCount} active` : ''}`"
-          @click="filtersOpen = true"
-        >
-          <SlidersHorizontal />
-          <span class="hidden sm:inline">Filters</span>
-          <span
-            v-if="filters.activeFilterCount"
-            class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-semibold text-accent-fg ring-2 ring-bg tabular"
-          >{{ filters.activeFilterCount }}</span>
-        </Button>
-        <SortMenu :disabled="Boolean(crates.active)" />
-        <ExportMenu
-          :rows="rows"
-          :name="crates.active?.name"
-        />
-        <KeyLegend />
+        <!-- Crates stay on screen with the search, so they're always a drop
+             target however far down the list you are. -->
+        <div class="flex h-[var(--crates-h)] items-start">
+          <CrateBar class="min-w-0 flex-1" />
+        </div>
       </div>
 
       <div class="space-y-4 pt-2 pb-3">
@@ -123,8 +130,6 @@
           </div>
         </div>
 
-        <CrateBar />
-
         <CrateHeader
           v-if="crates.active"
           class="lg:hidden"
@@ -156,6 +161,7 @@
         v-if="rows.length"
         :rows="rows"
         :ordered="ordered"
+        :crate="Boolean(crates.active)"
         :reorderable="canReorder"
         @reorder="(from, to) => crates.moveVisible(crates.activeId, from, to)"
         @remove="removeFromCrate"
@@ -289,16 +295,20 @@ const overrides = useOverridesStore();
 const ui = useUi();
 const crates = useCratesStore();
 
-/** A crate, when open, replaces the library view: its tracks, in its order. */
+/**
+ * A crate, when open, replaces the library view: its tracks, in its order
+ * unless a sort is chosen (which changes the view, never the crate).
+ */
 const rows = computed(() => {
   if (!crates.active) return filters.rows;
   // Search works inside a crate too (a 300-track Serato crate needs it).
   const term = normaliseQuery(filters.query);
-  return term ? crates.activeView.rows.filter((t) => matchesQuery(t, term)) : crates.activeView.rows;
+  const found = term ? crates.activeView.rows.filter((t) => matchesQuery(t, term)) : crates.activeView.rows;
+  return filters.sortCrateRows(found);
 });
-const ordered = computed(() => Boolean(crates.active) || filters.ordered);
-/** Reordering a crate only makes sense when you can see all of it. */
-const canReorder = computed(() => crates.activeEditable && !filters.query);
+const ordered = computed(() => (crates.active ? !filters.crateSort : filters.ordered));
+/** Reordering a crate only makes sense when you can see all of it, in its own order. */
+const canReorder = computed(() => crates.activeEditable && !filters.query && !filters.crateSort);
 const countLabel = computed(() => {
   if (crates.active) return rows.value.length === 1 ? 'track in this crate' : 'tracks in this crate';
   if (filters.ordered) return 'tracks in this set';
@@ -311,6 +321,7 @@ watch(
   () => crates.activeId,
   (id) => {
     if (id && filters.seedTrack) filters.clearSeed();
+    filters.setCrateSort(null);
     window.scrollTo({ top: 0 });
   }
 );

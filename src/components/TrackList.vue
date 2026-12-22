@@ -10,7 +10,7 @@
          menu in the toolbar does this job instead. -->
     <div
       role="row"
-      class="sticky top-[calc(var(--header-h)+var(--toolbar-h))] z-10 hidden border-b border-border bg-bg/90 backdrop-blur @2xl:grid"
+      class="sticky top-[calc(var(--header-h)+var(--toolbar-h)+var(--crates-h))] z-10 hidden border-b border-border bg-bg/90 backdrop-blur @2xl:grid"
       :class="gridClass"
     >
       <div
@@ -21,17 +21,17 @@
         :class="cn('flex h-10 items-center text-xs font-medium text-subtle', col.class)"
       >
         <button
-          v-if="col.sortable && !ordered"
+          v-if="col.sortable && (!ordered || crate)"
           type="button"
           class="-mx-2 inline-flex h-8 items-center gap-1 rounded-md px-2 hover:bg-surface-2 hover:text-text"
-          :class="filters.sort.key === col.key && 'text-text'"
-          @click="filters.setSort(col.key)"
+          :class="activeSort?.key === col.key && 'text-text'"
+          @click="crate ? filters.setCrateSort(col.key) : filters.setSort(col.key)"
         >
           {{ col.label }}
           <ArrowUp
-            v-if="filters.sort.key === col.key"
+            v-if="activeSort?.key === col.key"
             class="size-3.5 transition-transform"
-            :class="filters.sort.direction === 'desc' && 'rotate-180'"
+            :class="activeSort.direction === 'desc' && 'rotate-180'"
             aria-hidden="true"
           />
         </button>
@@ -53,17 +53,21 @@
         role="row"
         :aria-rowindex="item.index + 2"
         :data-current="player.isCurrent(rows[item.index].id) || undefined"
+        :data-selected="selected.has(rows[item.index].id) || undefined"
+        :aria-selected="selected.size ? selected.has(rows[item.index].id) : undefined"
         :draggable="!coarse"
         :data-index="item.index"
         :tabindex="item.index === focusIndex ? 0 : -1"
         :class="cn(
           'group absolute inset-x-0 top-0 grid items-center border-b border-border/60 transition-colors hover:bg-surface-2/60',
-          'data-[current]:bg-accent-soft/40 outline-none focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
+          'data-[current]:bg-accent-soft/40 data-[selected]:bg-accent-soft data-[selected]:hover:bg-accent-soft outline-none focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
           dragFrom === item.index && 'opacity-40',
           gridClass
         )"
         :style="{ height: `${item.size}px`, transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)` }"
         @keydown="onKey($event, item.index)"
+        @mousedown="$event.shiftKey && $event.preventDefault()"
+        @click.capture="onRowClick($event, item.index)"
         @focus="focusIndex = item.index"
         @dragstart="onDragStart($event, item.index)"
         @dragend="onDragEnd"
@@ -198,6 +202,14 @@
             {{ track.genres?.slice(0, 2).join(', ') || '' }}
           </div>
 
+          <!-- Year (wide only) -->
+          <div
+            role="cell"
+            class="hidden font-mono text-sm text-muted tabular @4xl:block"
+          >
+            {{ trackYear(track) ?? '' }}
+          </div>
+
           <!-- Tempo -->
           <div
             role="cell"
@@ -241,6 +253,7 @@
           <!-- Actions -->
           <div
             role="cell"
+            data-row-actions
             class="flex items-center justify-end gap-1"
           >
             <!-- Always reachable, also inside sets and crates ("mix on from here"). -->
@@ -265,6 +278,42 @@
         </template>
       </div>
     </div>
+
+    <!-- What's selected, and the two things to do with it. Above the player;
+         the crate dock takes this spot while dragging. -->
+    <Teleport to="body">
+      <div
+        v-if="selectedRows.length && !drag.active()"
+        class="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-3"
+        :style="{ bottom: 'calc(var(--player-h) + 1rem)' }"
+      >
+        <div
+          class="pointer-events-auto flex items-center gap-1 rounded-2xl border border-border bg-surface/95 py-1.5 pr-1.5 pl-4 shadow-pop backdrop-blur-md"
+          role="region"
+          aria-label="Selected tracks"
+        >
+          <span
+            class="mr-2 text-sm"
+            aria-live="polite"
+          ><span class="font-medium tabular">{{ selectedRows.length.toLocaleString() }}</span> selected
+            <span class="hidden text-muted sm:inline">· drag to a crate</span></span>
+          <Button
+            size="sm"
+            variant="secondary"
+            @click="crates.requestCreate(selectedRows.map((t) => t.id))"
+          >
+            <FolderPlus /> New crate
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            @click="clearSelection"
+          >
+            Clear
+          </Button>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -272,7 +321,7 @@
 import { computed, ref, onMounted, watch, nextTick } from 'vue';
 import { useWindowVirtualizer } from '@tanstack/vue-virtual';
 import { useElementSize, useMediaQuery } from '@vueuse/core';
-import { Play, Pause, Disc3, ArrowUp, Shuffle } from '@lucide/vue';
+import { Play, Pause, Disc3, ArrowUp, Shuffle, FolderPlus } from '@lucide/vue';
 import Button from './ui/Button.vue';
 import KeyBadge from './KeyBadge.vue';
 import SourceIcons from './SourceIcons.vue';
@@ -281,7 +330,7 @@ import TrackMenu from './TrackMenu.vue';
 import { useFiltersStore } from '@/stores/filters.js';
 import { usePlayerStore } from '@/stores/player.js';
 import { formatDuration } from '@/lib/exportFormats.js';
-import { formatTempo, canSeed } from '@/lib/trackInfo.js';
+import { formatTempo, canSeed, trackYear } from '@/lib/trackInfo.js';
 import { cn } from '@/lib/cn.js';
 import { useTrackDrag, readTrackDrag, isTrackDrag } from '@/composables/useTrackDrag.js';
 import { dropIndex } from '@/lib/crates.js';
@@ -299,6 +348,8 @@ import { useUi } from '@/composables/useUi.js';
 const props = defineProps({
   rows: { type: Array, required: true },
   ordered: Boolean,
+  /** A crate is open: columns sort the crate's view (filters.crateSort). */
+  crate: Boolean,
   /** Rows can be dragged into a new order (crates). */
   reorderable: Boolean,
 });
@@ -327,6 +378,7 @@ const columns = computed(() =>
     props.ordered && { key: 'position', label: '#', class: 'justify-center' },
     { key: 'title', label: 'Track', sortable: true },
     { key: 'genres', label: 'Genre', class: 'hidden @4xl:flex' },
+    { key: 'year', label: 'Year', sortable: true, class: 'hidden @4xl:flex' },
     { key: 'tempo', label: 'BPM', sortable: true },
     { key: 'camelot', label: 'Key', sortable: true },
     { key: 'energy', label: 'Energy', sortable: true, class: 'hidden @2xl:flex' },
@@ -337,13 +389,15 @@ const columns = computed(() =>
 
 const gridClass = computed(() =>
   props.ordered
-    ? 'grid-cols-[2rem_minmax(0,1fr)_auto_4.75rem_2.75rem] gap-x-2 px-2 @2xl:grid-cols-[2.5rem_minmax(0,1fr)_6.5rem_6rem_5rem_4rem_5.5rem] @2xl:gap-x-3 @2xl:px-3 @4xl:grid-cols-[2.5rem_minmax(0,1fr)_minmax(0,11rem)_6.5rem_6rem_5rem_4rem_5.5rem]'
-    : 'grid-cols-[minmax(0,1fr)_auto_4.75rem_2.75rem] gap-x-2 px-2 @2xl:grid-cols-[minmax(0,1fr)_6.5rem_6rem_5rem_4rem_7.5rem] @2xl:gap-x-3 @2xl:px-3 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_6.5rem_6rem_5rem_4rem_7.5rem]'
+    ? 'grid-cols-[2rem_minmax(0,1fr)_auto_4.75rem_2.75rem] gap-x-2 px-2 @2xl:grid-cols-[2.5rem_minmax(0,1fr)_6.5rem_6rem_5rem_4rem_5.5rem] @2xl:gap-x-3 @2xl:px-3 @4xl:grid-cols-[2.5rem_minmax(0,1fr)_minmax(0,11rem)_3rem_6.5rem_6rem_5rem_4rem_5.5rem]'
+    : 'grid-cols-[minmax(0,1fr)_auto_4.75rem_2.75rem] gap-x-2 px-2 @2xl:grid-cols-[minmax(0,1fr)_6.5rem_6rem_5rem_4rem_7.5rem] @2xl:gap-x-3 @2xl:px-3 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_3rem_6.5rem_6rem_5rem_4rem_7.5rem]'
 );
 
+/** The sort the headers show: the crate's while one is open, else the library's. */
+const activeSort = computed(() => (props.crate ? filters.crateSort : props.ordered ? null : filters.sort));
 function ariaSort(col) {
-  if (!col.sortable || props.ordered || filters.sort.key !== col.key) return undefined;
-  return filters.sort.direction === 'asc' ? 'ascending' : 'descending';
+  if (!col.sortable || activeSort.value?.key !== col.key) return undefined;
+  return activeSort.value.direction === 'asc' ? 'ascending' : 'descending';
 }
 
 const scrollMargin = ref(0);
@@ -390,8 +444,14 @@ watch(
 );
 
 function onDragStart(event, index) {
+  const track = props.rows[index];
+  // Dragging a selected row takes the whole selection, in list order.
+  if (selected.value.has(track.id) && selectedRows.value.length > 1) {
+    drag.start(event, selectedRows.value);
+    return;
+  }
   dragFrom.value = index;
-  drag.start(event, props.rows[index], { from: index, reorder: props.reorderable });
+  drag.start(event, track, { from: index, reorder: props.reorderable });
 }
 
 function onDragEnd() {
@@ -417,6 +477,60 @@ function onDrop(event, index) {
   const to = dropIndex(from, index, dropAt.value?.after ?? false);
   onDragEnd();
   if (to !== from) emit('reorder', from, to);
+}
+
+/**
+ * Selection, as in Finder: ⌘-click adds or removes a row, Shift-click selects
+ * the run from the last one, Shift-↑/↓ extends it, Esc clears. A plain click
+ * still plays and leaves the selection alone, so you can audition as you pick.
+ */
+const selected = ref(new Set());
+/** Selected tracks still in view, in list order: what a drag carries. */
+const selectedRows = computed(() =>
+  selected.value.size ? props.rows.filter((t) => selected.value.has(t.id)) : []
+);
+let anchor = null; // row id the next Shift-range starts from
+let base = new Set(); // selection outside that range, which Shift keeps
+
+// A selection belongs to the list it was made in.
+watch(() => crates.activeId, () => clearSelection());
+
+function clearSelection() {
+  selected.value = new Set();
+  anchor = null;
+  base = new Set();
+}
+
+function toggleSelect(index) {
+  const id = props.rows[index].id;
+  const next = new Set(selected.value);
+  if (!next.delete(id)) next.add(id);
+  selected.value = next;
+  anchor = id;
+  base = new Set(next);
+}
+
+function selectTo(index) {
+  let from = props.rows.findIndex((t) => t.id === anchor);
+  if (from === -1) {
+    from = Math.min(focusIndex.value, props.rows.length - 1);
+    anchor = props.rows[from].id;
+    base = new Set(selected.value);
+  }
+  const next = new Set(base);
+  for (let i = Math.min(from, index); i <= Math.max(from, index); i += 1) next.add(props.rows[i].id);
+  selected.value = next;
+}
+
+function onRowClick(event, index) {
+  const toggle = event.metaKey || event.ctrlKey;
+  if ((!toggle && !event.shiftKey) || event.target.closest?.('[data-row-actions]')) return;
+  // A modified click selects instead of playing.
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.shiftKey) selectTo(index);
+  else toggleSelect(index);
+  focusIndex.value = index;
 }
 
 /**
@@ -446,10 +560,13 @@ function onKey(event, index) {
     case 'ArrowUp': {
       event.preventDefault();
       const delta = event.key === 'ArrowDown' ? 1 : -1;
-      if (reorder) {
-        emit('reorder', index, index + delta);
-        focusRow(index + delta);
-      } else focusRow(index + delta);
+      if (reorder) emit('reorder', index, index + delta);
+      else if (event.shiftKey) {
+        const to = Math.max(0, Math.min(props.rows.length - 1, index + delta));
+        if (!selected.value.has(track.id)) toggleSelect(index);
+        selectTo(to);
+      }
+      focusRow(index + delta);
       break;
     }
     case 'Home':
@@ -463,6 +580,12 @@ function onKey(event, index) {
     case ' ':
       event.preventDefault();
       player.toggle(track);
+      break;
+    case 'Escape':
+      if (selected.value.size) {
+        event.preventDefault();
+        clearSelection();
+      }
       break;
     case 'Enter':
     case 'm':

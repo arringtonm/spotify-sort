@@ -1,6 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { toPitchClass, displayName, normaliseMode } from './musicalKey.js';
 import { fromCamelotCode } from './camelot.js';
+import { parseYear } from './trackInfo.js';
 
 /**
  * Importers for DJ software collections.
@@ -55,6 +56,7 @@ export function finalise(raw) {
     isrc: raw.isrc || null,
     ...(raw.uri ? { uri: raw.uri } : {}),
     ...(raw.album ? { album: raw.album } : {}),
+    ...(parseYear(raw.year) ? { year: parseYear(raw.year) } : {}),
     source: raw.source,
     tempoSource: raw.source,
     keySource: raw.source,
@@ -76,6 +78,7 @@ export function parseRekordbox(xml) {
       tempo: Number(track['@AverageBpm']),
       durationMs: track['@TotalTime'] ? Number(track['@TotalTime']) * 1000 : null,
       genre: track['@Genre'] || null,
+      year: track['@Year'],
       source: 'rekordbox',
       ...fromRekordboxKey(track['@Tonality']),
     })

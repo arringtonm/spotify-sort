@@ -61,6 +61,7 @@ export function parseMusicLibrary(xml) {
         title: t.Name,
         album: t.Album ?? null,
         genre: t.Genre ?? null,
+        year: t.Year,
         tempo: t.BPM ? Number(t.BPM) : null,
         pitchClass,
         mode,

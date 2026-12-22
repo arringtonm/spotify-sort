@@ -21,6 +21,29 @@
         <span class="hidden sm:inline">Spotify Sort</span>
       </RouterLink>
 
+      <div class="flex items-center">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          :disabled="!nav.canGoBack.value"
+          aria-label="Back"
+          title="Back (⌘[)"
+          @click="nav.back()"
+        >
+          <ChevronLeft />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          :disabled="!nav.canGoForward.value"
+          aria-label="Forward"
+          title="Forward (⌘])"
+          @click="nav.forward()"
+        >
+          <ChevronRight />
+        </Button>
+      </div>
+
       <Button
         variant="secondary"
         class="min-w-0 max-w-[60vw] justify-start sm:max-w-xs"
@@ -217,7 +240,10 @@ import {
   Sun,
   Monitor,
   WifiOff,
+  ChevronLeft,
+  ChevronRight,
 } from '@lucide/vue';
+import { useNavHistory } from '@/composables/useNavHistory.js';
 import { useOnline } from '@vueuse/core';
 import Button from './ui/Button.vue';
 import MenuItem from './ui/MenuItem.vue';
@@ -231,6 +257,7 @@ import { useTheme } from '@/composables/useTheme.js';
 defineEmits(['open-library']);
 
 const library = useLibraryStore();
+const nav = useNavHistory();
 const auth = useAuthStore();
 const toasts = useToastStore();
 const { mode } = useTheme();
@@ -248,7 +275,7 @@ const showAnalysis = computed(
   () =>
     library.busy ||
     outstanding.value > 0 ||
-    (!library.isDemo && (library.energyBacklog().length > 0 || library.artworkBacklog().length > 0))
+    (!library.isDemo && (library.energyBacklog().length > 0 || library.keyBacklog().length > 0 || library.artworkBacklog().length > 0))
 );
 const ring = computed(() => {
   if (library.progress?.total) return library.progress.done / library.progress.total;

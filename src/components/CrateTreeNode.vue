@@ -24,7 +24,7 @@
       <button
         type="button"
         role="treeitem"
-        :aria-current="crates.activeId === node.crate.id ? 'page' : undefined"
+        :aria-current="(currentId === undefined ? crates.activeId : currentId) === node.crate.id ? 'page' : undefined"
         class="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md pr-2 pl-1 text-left text-sm hover:bg-surface-2 aria-[current=page]:bg-accent-soft aria-[current=page]:font-medium pointer-coarse:h-10"
         @click="$emit('pick', node.crate.id)"
       >
@@ -47,6 +47,7 @@
         :node="child"
         :depth="depth + 1"
         :force-open="forceOpen"
+        :current-id="currentId"
         @pick="$emit('pick', $event)"
       />
     </ul>
@@ -62,6 +63,8 @@ const props = defineProps({
   node: { type: Object, required: true },
   depth: { type: Number, default: 0 },
   forceOpen: Boolean,
+  /** The highlighted crate; defaults to the one that is open. */
+  currentId: { type: String, default: undefined },
 });
 defineEmits(['pick']);
 const crates = useCratesStore();

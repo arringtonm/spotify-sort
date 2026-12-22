@@ -78,6 +78,14 @@
         <Gauge /> Measure energy for {{ energyBacklog.toLocaleString() }}
       </Button>
       <Button
+        v-if="!library.busy && keyBacklog"
+        variant="secondary"
+        size="sm"
+        @click="run(library.recheckKeys)"
+      >
+        <Music /> Re-check {{ keyBacklog.toLocaleString() }} estimated {{ keyBacklog === 1 ? 'key' : 'keys' }}
+      </Button>
+      <Button
         v-if="!library.busy && artworkBacklog"
         variant="secondary"
         size="sm"
@@ -91,7 +99,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { Play, Square, RotateCcw, Gauge, Image as ImageIcon } from '@lucide/vue';
+import { Play, Square, RotateCcw, Gauge, Music, Image as ImageIcon } from '@lucide/vue';
 import Button from './ui/Button.vue';
 import { useLibraryStore } from '@/stores/library.js';
 
@@ -119,6 +127,8 @@ const eta = computed(() => {
 });
 // Tracks analysed before energy existed (or imported with BPM/key already).
 const energyBacklog = computed(() => library.energyBacklog().length);
+// Keys estimated by the analyser Keysh replaced.
+const keyBacklog = computed(() => (library.isDemo ? 0 : library.keyBacklog().length));
 const artworkBacklog = computed(() => (library.isDemo ? 0 : library.artworkBacklog().length));
 const analysing = computed(() => library.busy && library.activeRun?.kind !== 'artwork');
 

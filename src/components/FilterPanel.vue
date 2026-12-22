@@ -2,7 +2,7 @@
   <div :class="dense ? 'space-y-5' : 'space-y-7'">
     <!-- Which library: shown once there's more than one source. -->
     <section
-      v-if="filters.hasMultipleSources"
+      v-if="filters.hasMultipleSources || crates.crates.length"
       aria-labelledby="f-source"
       class="space-y-3"
     >
@@ -13,6 +13,7 @@
         Source
       </h3>
       <div
+        v-if="filters.hasMultipleSources"
         role="radiogroup"
         aria-labelledby="f-source"
         class="flex flex-wrap gap-2"
@@ -29,6 +30,20 @@
           {{ option.label }}
           <span class="text-xs text-subtle tabular">{{ filters.sourceCounts[option.value].toLocaleString() }}</span>
         </button>
+      </div>
+      <!-- One crate (with anything nested in it), so every filter below works on it. -->
+      <div
+        v-if="crates.crates.length"
+        class="flex flex-wrap items-center gap-2"
+      >
+        <CrateBrowser
+          v-model="filters.crateFilter"
+          picker
+        />
+        <span
+          v-if="filters.filterCrate"
+          class="text-xs text-muted"
+        >Only tracks in this crate.</span>
       </div>
     </section>
 
@@ -183,6 +198,54 @@
       </p>
     </section>
 
+    <!-- Release year: narrows mixing too, e.g. a set from this year's tracks. -->
+    <section
+      v-if="filters.yearBounds.min < filters.yearBounds.max"
+      aria-labelledby="f-year"
+    >
+      <h3
+        id="f-year"
+        class="mb-0.5 text-sm font-semibold"
+      >
+        Year
+      </h3>
+      <div class="flex items-center gap-3">
+        <div class="w-[4.25rem] shrink-0">
+          <TextInput
+            :model-value="years[0]"
+            type="number"
+            inputmode="numeric"
+            :min="filters.yearBounds.min"
+            :max="years[1]"
+            aria-label="From year"
+            class="px-2 text-center tabular"
+            @change="setYear(0, $event.target.value)"
+          />
+        </div>
+        <RangeSlider
+          v-model="years"
+          :min="filters.yearBounds.min"
+          :max="filters.yearBounds.max"
+          :thumb-labels="['From year', 'To year']"
+        />
+        <div class="w-[4.25rem] shrink-0">
+          <TextInput
+            :model-value="years[1]"
+            type="number"
+            inputmode="numeric"
+            :min="years[0]"
+            :max="filters.yearBounds.max"
+            aria-label="To year"
+            class="px-2 text-center tabular"
+            @change="setYear(1, $event.target.value)"
+          />
+        </div>
+      </div>
+      <p class="text-xs leading-5 text-muted">
+        {{ yearHint }}
+      </p>
+    </section>
+
     <section
       v-if="filters.genreOptions.length"
       aria-labelledby="f-genre"
@@ -248,6 +311,7 @@ import TextInput from './ui/TextInput.vue';
 import Switch from './ui/Switch.vue';
 import RangeSlider from './ui/RangeSlider.vue';
 import CamelotWheel from './CamelotWheel.vue';
+import CrateBrowser from './CrateBrowser.vue';
 import { useFiltersStore } from '@/stores/filters.js';
 import { useLibraryStore } from '@/stores/library.js';
 import { codeFor, SOURCE_FILTERS } from '@/lib/trackInfo.js';
@@ -290,6 +354,31 @@ const energyHint = computed(() => {
     : 'Busyness, loudness, tempo and groove.';
 });
 
+/** Full range means "any year", stored as null so tracks without one still show. */
+const years = computed({
+  get: () => filters.yearRange ?? [filters.yearBounds.min, filters.yearBounds.max],
+  set: ([from, to]) => {
+    const { min, max } = filters.yearBounds;
+    filters.yearRange = from <= min && to >= max ? null : [from, to];
+  },
+});
+function setYear(index, raw) {
+  const n = Math.round(Number(raw));
+  const { min, max } = filters.yearBounds;
+  const next = [...years.value];
+  if (Number.isFinite(n) && raw !== '') {
+    next[index] = index === 0 ? Math.min(Math.max(n, min), next[1]) : Math.max(Math.min(n, max), next[0]);
+  }
+  years.value = next;
+}
+const yearHint = computed(() => {
+  const known = filters.yearBounds.known;
+  const total = library.tracks.length;
+  if (known >= total) return 'Release year.';
+  const missing = (total - known).toLocaleString();
+  return `${missing} tracks have no release year${filters.yearActive ? ", so they're hidden" : ''}.`;
+});
+
 const visibleGenres = computed(() =>
   showAllGenres.value ? filters.genreOptions : filters.genreOptions.slice(0, GENRE_LIMIT)
 );
@@ -297,7 +386,7 @@ const visibleGenres = computed(() =>
 /** How many tracks sit in each key — makes the wheel a map, not just a control. */
 const keyCounts = computed(() => {
   const counts = {};
-  for (const track of library.tracks) {
+  for (const track of filters.sourceTracks) {
     const code = codeFor(track);
     if (code) counts[code] = (counts[code] || 0) + 1;
   }

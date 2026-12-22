@@ -57,11 +57,12 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // The analysis worker inlines Essentia's WASM (~2.5 MB) and the bundle
+        // The analysis worker inlines Essentia's WASM (~2.5 MB), key detection
+        // needs ONNX Runtime's WASM (~15 MB) and the Keysh model, and the bundle
         // carries the sample library. Workbox silently skips anything over its
         // 2 MB default, which would break offline analysis.
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,json}'],
-        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,json,onnx}'],
+        maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
         navigateFallback: `${base}index.html`,
         navigateFallbackDenylist: [/^\/spotify-embed\//],
         cleanupOutdatedCaches: true,

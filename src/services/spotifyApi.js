@@ -1,6 +1,7 @@
 import { getAccessToken, isLoggedIn } from './spotifyAuth.js';
 import { isTauri, nativeFetch } from '../platform/index.js';
 import { extractEmbedTracks } from '../lib/spotifyEmbed.js';
+import { parseYear } from '../lib/trackInfo.js';
 
 const API = 'https://api.spotify.com/v1';
 
@@ -87,6 +88,7 @@ export function normaliseTrack(track) {
     artistIds: (track.artists || []).map((a) => a.id).filter(Boolean),
     title: track.name,
     album: track.album?.name ?? null,
+    year: parseYear(track.album?.release_date),
     artwork: pickImage(track.album?.images),
     isrc: track.external_ids?.isrc ?? null,
     durationMs: track.duration_ms ?? null,
@@ -231,7 +233,7 @@ export async function getAlbumTracks(albumId, onProgress, { isrcLimit = 30 } = {
     next = page.next;
   }
 
-  const parent = { name: album.name, images: album.images };
+  const parent = { name: album.name, images: album.images, release_date: album.release_date };
   const tracks = rows.map((row) => normaliseTrack({ ...row, album: parent })).filter(Boolean);
 
   if (tracks.length <= isrcLimit) {

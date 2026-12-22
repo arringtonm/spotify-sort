@@ -30,6 +30,10 @@ locate or export anything.
 **Liked Songs or your playlists** (needs [sign-in](setup.md#connecting-spotify-optional)):
 full length, with no 100-track cap.
 
+**To sync,** run the same import again: only new songs are added, and nothing is re-analysed.
+Each run also fills in release years, which the *Year* filter and sort use (Serato tracks use
+the year tag in your file).
+
 **Any link.** Paste a Spotify or Deezer playlist, album or track link into the Library sheet,
 or anywhere in the app. On Android, you can also *Share* it into the installed app.
 

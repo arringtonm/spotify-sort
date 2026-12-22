@@ -9,7 +9,7 @@ export { getMany, putEntry };
  * Fills in tempo and key for tracks that arrive from Spotify without either,
  * because /v1/audio-features was restricted on 27 Nov 2024.
  *
- *   Spotify track -> ISRC -> Deezer -> 30s preview -> decode -> Essentia
+ *   Spotify track -> ISRC -> Deezer -> 30s preview -> decode -> Essentia + Keysh
  *
  * Deezer's own `bpm` is used when present (accurate, but only ~30% coverage);
  * otherwise tempo comes from analysis, which measured 100% usable against the
@@ -18,6 +18,19 @@ export { getMany, putEntry };
  */
 
 let pool = null;
+
+/** The key half of an analysis result, as stored on a track or a cache entry. */
+function keyFields(analysis) {
+  return {
+    pitchClass: analysis.pitchClass,
+    key: displayName(analysis.pitchClass),
+    mode: analysis.mode,
+    keyStrength: analysis.keyStrength,
+    keyConfident: analysis.keyConfident,
+    keyModel: analysis.keyModel ?? null,
+    keySource: 'analysis',
+  };
+}
 
 function getPool() {
   if (!pool) {
@@ -28,7 +41,7 @@ function getPool() {
   return pool;
 }
 
-/** Release the Essentia WASM instances once an import finishes. */
+/** Release the analysis workers (Essentia and Keysh) once an import finishes. */
 export function releaseAnalysisWorkers() {
   pool?.terminate();
   pool = null;
@@ -123,12 +136,7 @@ async function analyseLocalFile(track) {
     tempo: analysis.tempo,
     tempoSource: 'analysis',
     tempoConfidence: analysis.tempoConfidence,
-    pitchClass: analysis.pitchClass,
-    key: displayName(analysis.pitchClass),
-    mode: analysis.mode,
-    keyStrength: analysis.keyStrength,
-    keyConfident: analysis.keyConfident,
-    keySource: 'analysis',
+    ...keyFields(analysis),
     analysedFrom: 'file',
     features: analysis.features ?? null,
     // The waveform of a 2-minute slice would mislead; playback builds the full one.
@@ -145,12 +153,7 @@ export async function analysePreview(track) {
     status: 'ok',
     tempo: track.tempo ?? analysis.tempo,
     tempoSource: track.tempo ? track.tempoSource : 'analysis',
-    pitchClass: analysis.pitchClass,
-    key: displayName(analysis.pitchClass),
-    mode: analysis.mode,
-    keyStrength: analysis.keyStrength,
-    keyConfident: analysis.keyConfident,
-    keySource: 'analysis',
+    ...keyFields(analysis),
     features: analysis.features ?? null,
   };
 }
@@ -191,12 +194,7 @@ export async function analyseTrack(track) {
       tempo: match.bpm ?? analysis.tempo,
       tempoSource: match.bpm ? 'deezer' : 'analysis',
       tempoConfidence: analysis.tempoConfidence,
-      pitchClass: analysis.pitchClass,
-      key: displayName(analysis.pitchClass),
-      mode: analysis.mode,
-      keyStrength: analysis.keyStrength,
-      keyConfident: analysis.keyConfident,
-      keySource: 'analysis',
+      ...keyFields(analysis),
       features: analysis.features ?? null,
       // Carried out of band: the queue stores it separately (binary), never in
       // the JSON enrichment cache.
@@ -212,13 +210,17 @@ export async function analyseTrack(track) {
 /**
  * Merge cached enrichment onto a track.
  *
- * Existing values win. Analysis fills gaps rather than overwriting: measured key
- * accuracy is ~22%, so an estimate must never replace a value that came from
- * Spotify's audio-features back when that endpoint was open.
+ * Existing values win. Analysis fills gaps rather than overwriting: an estimate
+ * must never replace a key from DJ software or from Spotify's audio-features
+ * back when that endpoint was open. The one exception is an estimate replacing
+ * an older estimate: a Keysh key supersedes one from the previous analyser.
  */
 export function applyEnrichment(track, entry) {
   if (!entry) return track;
-  const keptKey = track.key != null && track.mode != null;
+  const upgrade =
+    track.keySource === 'analysis' && track.keyModel !== 'keysh' &&
+    entry.keyModel === 'keysh' && entry.key != null && entry.mode != null;
+  const keptKey = track.key != null && track.mode != null && !upgrade;
   return {
     ...track,
     tempo: track.tempo ?? entry.tempo ?? null,
@@ -233,6 +235,7 @@ export function applyEnrichment(track, entry) {
     keySource: keptKey ? (track.keySource ?? 'existing') : (entry.keySource ?? null),
     keyStrength: keptKey ? (track.keyStrength ?? null) : (entry.keyStrength ?? null),
     keyConfident: keptKey ? (track.keyConfident ?? true) : Boolean(entry.keyConfident),
+    keyModel: keptKey ? (track.keyModel ?? null) : (entry.keyModel ?? null),
     features: entry.features ?? track.features ?? null,
     enrichStatus: entry.status,
   };

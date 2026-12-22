@@ -7,6 +7,7 @@ import { useCratesStore } from '@/stores/crates.js';
 import { useLibraryStore } from '@/stores/library.js';
 import { usePlayerStore } from '@/stores/player.js';
 import { useMix } from './useMix.js';
+import { useNavHistory } from './useNavHistory.js';
 import { canSeed } from '@/lib/trackInfo.js';
 
 /**
@@ -23,6 +24,7 @@ export function useAppMenu() {
   const library = useLibraryStore();
   const player = usePlayerStore();
   const { mixFrom } = useMix();
+  const nav = useNavHistory();
 
   const actions = {
     'import-serato': () => library.importSerato(),
@@ -36,6 +38,8 @@ export function useAppMenu() {
       input?.focus();
       input?.select();
     },
+    'go-back': () => nav.back(),
+    'go-forward': () => nav.forward(),
     'all-tracks': () => crates.close(),
     'density-comfortable': () => (density.value = 'comfortable'),
     'density-compact': () => (density.value = 'compact'),

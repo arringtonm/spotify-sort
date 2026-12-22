@@ -6,6 +6,7 @@
     >Skip to tracks</a>
     <AppHeader @open-library="ui.libraryOpen.value = true" />
     <RouterView />
+    <BlendPanel />
     <NowPlayingBar />
     <LibrarySheet v-model:open="ui.libraryOpen.value" />
     <AppToaster />
@@ -21,6 +22,7 @@ import { looksLikeSourceLink, parseSourceLink } from './lib/sourceLinks.js';
 import { TooltipProvider } from 'reka-ui';
 import AppHeader from './components/AppHeader.vue';
 import NowPlayingBar from './components/NowPlayingBar.vue';
+import BlendPanel from './components/BlendPanel.vue';
 import LibrarySheet from './components/LibrarySheet.vue';
 import AppToaster from './components/AppToaster.vue';
 import UpdatePrompt from './components/UpdatePrompt.vue';
@@ -29,10 +31,12 @@ import { useToastStore } from './stores/toasts.js';
 import { useUi } from './composables/useUi.js';
 import { useTheme } from './composables/useTheme.js';
 import { useAppMenu } from './composables/useAppMenu.js';
+import { useNavHistory } from './composables/useNavHistory.js';
 import { isTauri } from './platform/index.js';
 
 useTheme();
 useAppMenu();
+useNavHistory().install();
 const ui = useUi();
 const player = usePlayerStore();
 const toasts = useToastStore();

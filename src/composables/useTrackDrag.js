@@ -39,13 +39,16 @@ export function useTrackDrag() {
   const crates = useCratesStore();
   const toasts = useToastStore();
 
-  function start(event, track, extra = {}) {
+  /** `tracks`: the row being dragged, or every selected row when it is one of them. */
+  function start(event, tracks, extra = {}) {
     const dt = event.dataTransfer;
     if (!dt) return;
+    const list = Array.isArray(tracks) ? tracks : [tracks];
+    const names = list.map((t) => `${t.artist} – ${t.title}`);
     dt.effectAllowed = 'copyMove';
-    dt.setData(TRACK_MIME, JSON.stringify({ ids: [track.id], ...extra }));
-    dt.setData('text/plain', `${track.artist} – ${track.title}`);
-    dt.setDragImage(dragGhost(`${track.artist} – ${track.title}`), 16, 16);
+    dt.setData(TRACK_MIME, JSON.stringify({ ids: list.map((t) => t.id), ...extra }));
+    dt.setData('text/plain', names.join('\n'));
+    dt.setDragImage(dragGhost(list.length > 1 ? `${list.length} tracks` : names[0]), 16, 16);
     // Changing layout inside dragstart can cancel the drag in Chrome, so defer —
     // but only if the drag is still going (a quick flick can end first).
     inFlight = true;
@@ -70,9 +73,13 @@ export function useTrackDrag() {
   }
 
   /** Quick, one-line confirmation; it goes away on its own. */
-  function addedToast(crate, added) {
+  function addedToast(crate, added, of = 1) {
     toasts.push({
-      title: added ? `Added to ${crate.name}` : `Already in ${crate.name}`,
+      title: !added
+        ? `Already in ${crate.name}`
+        : of > 1
+          ? `Added ${added} ${added === 1 ? 'track' : 'tracks'} to ${crate.name}`
+          : `Added to ${crate.name}`,
       tone: added ? 'success' : 'info',
       duration: 2500,
       action: crates.activeId === crate.id ? null : { label: 'View', run: () => crates.open(crate.id) },
@@ -86,7 +93,7 @@ export function useTrackDrag() {
     const crate = crates.byId(crateId);
     if (!data?.ids?.length || !crate) return;
     const added = crates.add(crateId, data.ids);
-    addedToast(crate, added);
+    addedToast(crate, added, data.ids.length);
   }
 
   function dropOnNew(event) {

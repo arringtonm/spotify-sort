@@ -4,7 +4,7 @@
       <Button
         variant="secondary"
         size="sm"
-        :disabled="filters.ordered || disabled"
+        :disabled="!crate && filters.ordered"
         :aria-label="`Sort: ${current}`"
       >
         <ArrowUpDown />
@@ -22,8 +22,8 @@
           Sort by
         </DropdownMenuLabel>
         <DropdownMenuRadioGroup
-          :model-value="filters.sort.key"
-          @update:model-value="(k) => filters.setSort(k, filters.sort.direction)"
+          :model-value="sort?.key ?? ORDER"
+          @update:model-value="pickField"
         >
           <DropdownMenuRadioItem
             v-for="field in fields"
@@ -37,11 +37,11 @@
             {{ field.label }}
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
-        <template v-if="filters.sort.key !== 'match'">
+        <template v-if="sort && sort.key !== 'match'">
           <DropdownMenuSeparator class="my-1 h-px bg-border" />
           <DropdownMenuRadioGroup
-            :model-value="filters.sort.direction"
-            @update:model-value="(d) => filters.setSort(filters.sort.key, d)"
+            :model-value="sort.direction"
+            @update:model-value="(d) => set(sort.key, d)"
           >
             <DropdownMenuRadioItem
               v-for="dir in directions"
@@ -80,12 +80,28 @@ import { floatingPanel } from './ui/menu.js';
 import { useFiltersStore, SORT_FIELDS } from '@/stores/filters.js';
 
 /** Explicit sort: field and direction as plain choices. Works the same on touch. */
-defineProps({ disabled: Boolean });
+const props = defineProps({
+  /** A crate is open: sort its view, with the crate's own order as the default. */
+  crate: Boolean,
+});
 const filters = useFiltersStore();
 
-const fields = computed(() =>
-  filters.seedTrack ? [{ key: 'match', label: 'Best match' }, ...SORT_FIELDS] : SORT_FIELDS
-);
+const ORDER = 'crate-order';
+/** The sort in force: the crate's (null = its own order) or the library's. */
+const sort = computed(() => (props.crate ? filters.crateSort : filters.sort));
+function set(key, direction) {
+  if (props.crate) filters.setCrateSort(key, direction);
+  else filters.setSort(key, direction);
+}
+function pickField(key) {
+  if (key === ORDER) filters.setCrateSort(null);
+  else set(key, sort.value?.direction ?? 'asc');
+}
+
+const fields = computed(() => {
+  if (props.crate) return [{ key: ORDER, label: 'Crate order' }, ...SORT_FIELDS];
+  return filters.seedTrack ? [{ key: 'match', label: 'Best match' }, ...SORT_FIELDS] : SORT_FIELDS;
+});
 
 const directionLabels = {
   artist: ['A → Z', 'Z → A'],
@@ -93,10 +109,11 @@ const directionLabels = {
   tempo: ['Slowest first', 'Fastest first'],
   camelot: ['1A → 12B', '12B → 1A'],
   energy: ['Calmest first', 'Most energetic first'],
+  year: ['Oldest first', 'Newest first'],
   durationMs: ['Shortest first', 'Longest first'],
 };
 const directions = computed(() => {
-  const [asc, desc] = directionLabels[filters.sort.key] ?? ['Ascending', 'Descending'];
+  const [asc, desc] = directionLabels[sort.value?.key] ?? ['Ascending', 'Descending'];
   return [
     { value: 'asc', label: asc },
     { value: 'desc', label: desc },
@@ -104,21 +121,23 @@ const directions = computed(() => {
 });
 
 const current = computed(() => {
-  if (filters.ordered) return 'Play order';
-  const field = fields.value.find((f) => f.key === filters.sort.key);
+  if (props.crate && !sort.value) return 'Crate order';
+  if (!props.crate && filters.ordered) return 'Play order';
+  const field = fields.value.find((f) => f.key === sort.value.key);
   if (!field) return 'Sort';
   if (field.key === 'match') return field.label;
-  const dir = directions.value.find((d) => d.value === filters.sort.direction);
+  const dir = directions.value.find((d) => d.value === sort.value.direction);
   return `${field.label}: ${dir.label}`;
 });
 
 /** Short, near-constant-width label for the toolbar; the menu holds the detail. */
 const shortLabel = computed(() => {
-  if (filters.ordered) return 'Play order';
-  const field = fields.value.find((f) => f.key === filters.sort.key);
+  if (props.crate && !sort.value) return 'Crate order';
+  if (!props.crate && filters.ordered) return 'Play order';
+  const field = fields.value.find((f) => f.key === sort.value.key);
   if (!field) return 'Sort';
   if (field.key === 'match') return 'Best match';
-  return `${field.label} ${filters.sort.direction === 'asc' ? '↑' : '↓'}`;
+  return `${field.label} ${sort.value.direction === 'asc' ? '↑' : '↓'}`;
 });
 
 const itemClass =

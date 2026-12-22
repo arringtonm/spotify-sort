@@ -59,6 +59,7 @@ export async function discoverFrom(seeds, library, { tolerance = 4, perSeed = 40
         keySource: entry.keySource ?? null,
         keyStrength: entry.keyStrength ?? null,
         keyConfident: entry.keyConfident ?? false,
+        keyModel: entry.keyModel ?? null,
         features: entry.features ?? null,
         analysisState: 'done',
         sources: ['deezer'],
